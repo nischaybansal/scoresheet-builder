@@ -15,78 +15,166 @@ import streamlit as st
 import generator as g
 import integration as integ
 
-st.set_page_config(page_title="Scoresheet Builder", page_icon="clipboard",
+st.set_page_config(page_title="Scoresheet Builder", page_icon=":material/grid_on:",
                    layout="centered", initial_sidebar_state="expanded")
 
 # --------------------------------------------------------------------------- styling
 st.markdown(
     """
     <style>
-      .block-container{max-width:880px;padding-top:2.2rem}
+      @font-face{font-family:"Montserrat";src:url("app/static/montserrat.woff2") format("woff2");
+        font-weight:100 900;font-display:swap}
+      :root{--ink:#16233B;--navy:#14264A;--line:#DDE3EC;--mute:#5B6880;--teal:#0E7C86;--brass:#C9983F}
 
-      /* masthead */
-      .sb-mast{background:linear-gradient(180deg,#0F2137,#16304C);border-bottom:3px solid #0E7C86;
-        border-radius:12px;padding:26px 28px;margin-bottom:20px;color:#EAF1F4}
-      .sb-brand{font-weight:700;letter-spacing:.14em;font-size:13px;color:#fff}
-      .sb-mast h1{color:#fff;font-size:32px;margin:10px 0 8px;font-weight:700}
-      .sb-mast p{color:#C4D4DC;margin:0;font-size:15px}
+      .stApp,.stApp button,.stApp input,.stApp textarea,.stApp label,.stApp p,.stApp li,
+      .stApp h1,.stApp h2,.stApp h3,.stApp td,.stApp th,[data-baseweb="select"] div,
+      .stApp [data-testid="stMarkdownContainer"] div,
+      .stApp [data-testid="stMarkdownContainer"] span:not([data-testid="stIconMaterial"])
+        {font-family:"Montserrat","Segoe UI",sans-serif}
+      .block-container{max-width:900px;padding:3.2rem 2.5rem 6rem}
+      [data-testid="stHeader"]{background:transparent}
+      .stApp button,.stApp input,.stApp textarea{border-radius:4px}
+      .stApp button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 
-      /* step headings */
-      .sb-step{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:700;
-        color:#12233A;margin:26px 0 2px}
-      .sb-num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;
-        border-radius:50%;background:#0E7C86;color:#fff;font-size:13px;font-weight:700;flex:none}
+      /* opening */
+      .sb-open h1{font-size:40px;line-height:1.12;font-weight:650;letter-spacing:-.022em;
+        color:var(--ink);margin:0 0 14px;padding:0;max-width:17em;text-wrap:balance}
+      .sb-open p{font-size:16.5px;line-height:1.6;color:var(--mute);margin:0 0 22px;max-width:36em}
 
-      /* tool group headers */
+      /* steps */
+      .sb-step{display:flex;align-items:baseline;gap:14px;border-top:1px solid var(--line);
+        margin:44px 0 4px;padding-top:26px;color:var(--ink);font-size:23px;font-weight:650;
+        letter-spacing:-.012em}
+      .sb-num{color:var(--teal);font-weight:500}
+      .sb-sub{font-size:15px;font-weight:650;color:var(--ink);margin:18px 0 0}
+
+      /* tool groups */
       .sb-group{display:flex;justify-content:space-between;align-items:baseline;
-        border-bottom:2px solid #E3EAEE;padding-bottom:6px;margin-bottom:10px}
-      .sb-online{color:#0E7C86;font-weight:700;font-size:13px;letter-spacing:.05em;
-        text-transform:uppercase}
-      .sb-offline{color:#B4741F;font-weight:700;font-size:13px;letter-spacing:.05em;
-        text-transform:uppercase}
-      .sb-count{font-size:12px;color:#6B7C88;font-weight:600}
+        border-bottom:2px solid var(--teal);padding-bottom:8px;margin-bottom:10px;
+        font-size:15px;font-weight:650;color:var(--ink)}
+      .sb-group.off{border-color:var(--brass)}
+      .sb-group span:last-child{font-size:13px;color:var(--mute);font-weight:500}
 
-      /* framework preview table */
-      .sb-tbl{width:100%;border-collapse:collapse;font-size:13px}
-      .sb-tbl th{background:#16304C;color:#fff;text-align:left;padding:6px 10px;font-weight:600}
-      .sb-tbl td{border-bottom:1px solid #E3EAEE;padding:6px 10px;color:#12233A}
-      .sb-tbl td.num{text-align:center;width:90px;color:#6B7C88}
+      /* framework preview */
+      .sb-tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+      .sb-tbl th{color:var(--mute);text-align:left;padding:7px 10px 7px 0;font-weight:600;
+        border-bottom:1px solid var(--ink)}
+      .sb-tbl td{border-bottom:1px solid var(--line);padding:8px 10px 8px 0;color:var(--ink)}
+      .sb-tbl .num{text-align:right;width:100px;font-variant-numeric:tabular-nums}
+      .sb-pill{display:inline-block;background:#EAF3F4;border-radius:3px;padding:3px 10px;
+        font-size:12.5px;font-weight:500;margin:2px 5px 4px 0;color:var(--ink)}
 
-      /* sidebar summary */
-      .sb-sum-h{font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase;
-        color:#0E7C86;margin:14px 0 4px}
-      .sb-line{display:flex;justify-content:space-between;font-size:13px;padding:3px 0;
-        border-bottom:1px solid #E7EDF0;color:#12233A}
-      .sb-line span:last-child{font-weight:600;text-align:right}
-      .sb-none{font-size:13px;color:#8A98A3;font-style:italic;padding:3px 0}
-      .sb-pill{display:inline-block;background:#EEF3F5;border:1px solid #D6E2E7;border-radius:11px;
-        padding:1px 9px;font-size:12px;margin:2px 3px 2px 0;color:#12233A}
+      /* finished workbooks */
+      .sb-done{background:var(--navy);color:#fff;border-radius:6px;padding:26px 28px 24px;margin:18px 0 14px}
+      .sb-done b{display:block;font-size:22px;font-weight:650;letter-spacing:-.012em;margin-bottom:4px}
+      .sb-done span{color:#C3CFE2;font-size:14.5px;line-height:1.55}
+
+      /* left panel: the workbook taking shape */
+      [data-testid="stSidebar"]{background:var(--navy);border:0}
+      @media(min-width:900px){section[data-testid="stSidebar"]:not([aria-expanded="false"])
+        {width:384px!important;min-width:384px!important;max-width:384px!important}}
+      [data-testid="stCheckbox"] [data-testid="stMarkdownContainer"] span{color:var(--mute)!important}
+      [data-testid="stAlert"]>div{border-radius:4px}
+      [data-testid="stSidebar"] button{color:#C3CFE2}
+      .rl{color:#E9EEF7;font-size:13px}
+      .rl-name{font-size:21px;font-weight:650;letter-spacing:-.015em;color:#fff}
+      .rl-org{color:#A9B8D1;font-size:13px;margin:2px 0 30px}
+      .rl-h{font-size:14px;font-weight:650;color:#fff;margin:26px 0 9px}
+      .rl-note{color:#A9B8D1;font-size:13px;line-height:1.5}
+      .rl-row{display:flex;justify-content:space-between;gap:14px;padding:7px 0;
+        border-bottom:1px solid rgba(255,255,255,.11)}
+      .rl-row span:first-child{color:#A9B8D1}
+      .rl-row span:last-child{font-weight:600;text-align:right}
+      .mx{display:grid;gap:3px;justify-content:start;align-items:center;font-size:12px;color:#D5DEEC}
+      .mx .t{height:128px;display:flex;align-items:center;justify-content:flex-start;
+        writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;line-height:1;
+        padding-top:7px;font-size:11.5px}
+      .mx .c{padding-right:10px;line-height:1.25;overflow-wrap:anywhere}
+      .mx .x{height:20px;border-radius:2px}
+      .mx .on{background:#35B3B0}.mx .of{background:#E0B25C}
+      .mx .no{background:#050B17}.mx .gh{background:rgba(255,255,255,.09)}
+      .key{display:flex;gap:15px;margin-top:14px;color:#A9B8D1;font-size:12px}
+      .key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+      @media(max-width:640px){.sb-open h1{font-size:30px}.block-container{padding:3rem 1.1rem 4rem}}
     </style>
     """,
     unsafe_allow_html=True,
 )
 
+# --------------------------------------------------------------------------- example project
+EXAMPLE = [
+    ("Drives Results", "Sets clear goals and holds the team accountable for outcomes"),
+    ("Drives Results", "Removes obstacles to keep work moving towards targets"),
+    ("Leads People", "Coaches team members with regular, specific feedback"),
+    ("Leads People", "Delegates work in a way that stretches people"),
+    ("Thinks Strategically", "Connects daily decisions to long-term priorities"),
+    ("Thinks Strategically", "Anticipates market changes and plans for them"),
+    ("Builds Partnerships", "Works across teams to solve shared problems"),
+    ("Builds Partnerships", "Resolves disagreement openly and constructively"),
+    ("Champions Change", "Explains why change is needed and what it means"),
+    ("Champions Change", "Helps others stay effective through uncertainty"),
+]
+EXAMPLE_COMPS = list(dict.fromkeys(c for c, _ in EXAMPLE))
+# tool -> competencies it measures in the example
+EXAMPLE_TOOLS = {"OPQ": EXAMPLE_COMPS, "Verify": ["Thinks Strategically"],
+                 "Case Study": ["Drives Results", "Thinks Strategically", "Champions Change"],
+                 "Coaching Role Play": ["Leads People", "Builds Partnerships"],
+                 "BEI": ["Drives Results", "Leads People", "Builds Partnerships",
+                         "Champions Change"]}
+MODES = ["Upload file", "Paste columns", "Example"]
+
+
+def start_fresh():
+    """Back to an untouched page. Tick boxes are set to False rather than only forgotten,
+    because the browser keeps showing its own last state for a key that disappears."""
+    ss = st.session_state
+    ticks = [k for k in ss if k.startswith(("tool_", "fb_", "integ_pt_"))]
+    for k in list(ss):
+        del ss[k]
+    for k in ticks + ["integ_on", "integ_client"]:
+        ss[k] = False
+    ss["fw_mode"], ss["dc_name"] = "Upload file", ""
+
+
+def load_example():
+    """Runs before the page is drawn, so writing to widget keys here is safe."""
+    start_fresh()
+    ss = st.session_state
+    ss["fw_mode"], ss["_fw_sig"] = "Example", tuple(EXAMPLE_COMPS)
+    for tool, comps in EXAMPLE_TOOLS.items():
+        ss[f"tool_{tool}"] = True
+        for i, c in enumerate(EXAMPLE_COMPS):
+            ss[f"comp_{tool}_{i}"] = c in comps
+    for k in ("fb_tchart", "integ_on", "integ_pt_competency", "integ_pt_tools",
+              "integ_pt_tchart"):
+        ss[k] = True
+    ss["dc_name"] = "Example Project"
+
+
 st.markdown(
     """
-    <div class="sb-mast">
-      <div class="sb-brand">SHL &middot; DEVELOPMENT CENTRES</div>
-      <h1>Scoresheet Builder</h1>
-      <p>Add a competency framework, choose the tools, download the assessor workbook &mdash;
-      the Detailed Integration tab is wired for you.</p>
+    <div class="sb-open">
+      <h1>From competency framework to finished scoresheet</h1>
+      <p>Choose what each exercise measures. You get an assessor workbook with every rating
+      already linked, and a second one that brings all your participants together.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
+if st.session_state.get("fw_mode") == "Example":
+    st.button("Clear the example", on_click=start_fresh)
+else:
+    st.button("Load an example project", on_click=load_example)
 
 # --------------------------------------------------------------------------- helpers
 COMP_BOX_MAX = 7      # competencies shown before the picker box starts scrolling
 COMP_BOX_H = 250      # px height of that scrollable box
 
 ONLINE_TOOLS = [
-    ("OPQ",    "Personality — 32 dimensions"),
-    ("MQ",     "Motivation — 18 dimensions"),
+    ("OPQ",    "Personality, 32 dimensions"),
+    ("MQ",     "Motivation, 18 dimensions"),
     ("SJT",    "Situational judgement"),
-    ("Verify", "Ability — inductive, deductive, numerical"),
+    ("Verify", "Inductive, deductive, numerical"),
 ]
 OFFLINE_TOOLS = [
     ("Case Study",         "Rubric anchors"),
@@ -125,8 +213,8 @@ def _esc(v):
 
 # --------------------------------------------------------------------------- 1. framework
 _step("1", "Framework",
-      "Competency and Behaviour are required. Theme and Level are optional - and you can "
-      "rename those two columns to whatever the client calls them.")
+      "Competency and Behaviour are required. Theme and Level are optional, and you can "
+      "rename those two columns to match the client's own terms.")
 
 _tbuf = io.BytesIO()
 g.build_template().save(_tbuf)
@@ -137,12 +225,12 @@ st.download_button(
     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 )
 
-mode = st.radio("Add the framework by", ["Upload file", "Paste columns"],
+mode = st.radio("Add the framework by", MODES, key="fw_mode",
                 horizontal=True, label_visibility="collapsed")
 uploaded, pasted = None, ""
 if mode == "Upload file":
     uploaded = st.file_uploader("Upload the filled-in .xlsx", type=["xlsx", "xlsm"])
-else:
+elif mode == "Paste columns":
     pasted = st.text_area(
         "Paste the framework",
         height=170,
@@ -160,6 +248,8 @@ try:
         framework, fw_warnings, fw_meta = g.parse_framework(uploaded)
     elif pasted.strip():
         framework, fw_warnings, fw_meta = g.parse_framework_text(pasted)
+    elif mode == "Example":
+        framework, fw_meta = list(EXAMPLE), {}
 except ValueError as e:
     fw_error = str(e)
 except Exception:
@@ -182,9 +272,9 @@ elif framework:
         extras.append(meta.get("theme_label") or "Theme")
     if levels:
         extras.append(meta.get("level_label") or "Level")
-    st.success(f"{_n(len(comps_list), 'competency', 'competencies')} · "
+    st.success(f"{_n(len(comps_list), 'competency', 'competencies')} and "
                f"{_n(len(framework), 'behaviour')}"
-               + (f" · also read: {', '.join(extras)}" if extras else ""))
+               + (f". Also read: {', '.join(extras)}" if extras else ""))
 
     # Warnings the parser raised - rows it had to skip. Surfaced here, not just at build.
     for w in fw_warnings:
@@ -218,8 +308,8 @@ if st.session_state.get("_fw_sig") != _sig:
 
 # --------------------------------------------------------------------------- 2. tools
 _step("2", "Tools",
-      "Only ticked tools become tabs. Under each one, drop the competencies that tool does "
-      "not measure - those show as a black block in the Detailed Integration.")
+      "Each tool you tick becomes a tab. Under it, untick the competencies it does not "
+      "measure. Those are blacked out in the workbook.")
 if not framework:
     st.info("Add the framework above to choose competencies per tool.")
 
@@ -238,17 +328,17 @@ def comp_picker(tool, enabled):
 
     # The All / Clear buttons are rendered BEFORE the checkboxes on purpose: writing to a
     # widget's key is only safe while that widget has not yet been created in this run.
-    head = st.columns([2.2, 1, 1])
-    if head[1].button("All", key=f"all_{tool}", help=f"Select every competency for {tool}"):
+    head = st.columns([3, 1, 1], vertical_alignment="center")
+    if head[1].button("All", type="tertiary", key=f"all_{tool}", help=f"Select every competency for {tool}"):
         for k in keys:
             st.session_state[k] = True
-    if head[2].button("Clear", key=f"clr_{tool}", help=f"Unselect every competency for {tool}"):
+    if head[2].button("Clear", type="tertiary", key=f"clr_{tool}", help=f"Unselect every competency for {tool}"):
         for k in keys:
             st.session_state[k] = False
 
     # Counted after the buttons have applied, so the caption is never a run behind.
     n = sum(1 for k in keys if st.session_state.get(k, True))
-    head[0].caption(f"Competencies · {n} of {len(comps_list)}")
+    head[0].caption(f"{n} of {len(comps_list)} competencies")
 
     # A long framework gets a fixed-height, scrollable box so five ticked tools don't
     # stretch the page; a short one just sizes to its contents.
@@ -257,28 +347,29 @@ def comp_picker(tool, enabled):
     picked = []
     with box:
         for comp, k in zip(comps_list, keys):
-            if st.checkbox(comp, value=True, key=k):
+            st.session_state.setdefault(k, True)
+            if st.checkbox(comp, key=k):
                 picked.append(comp)
     return picked
 
 
 def group_header(css, label, picked, total):
     st.markdown(
-        f'<div class="sb-group"><span class="{css}">{label}</span>'
-        f'<span class="sb-count">{picked} of {total}</span></div>',
+        f'<div class="sb-group {css}"><span>{label}</span>'
+        f'<span>{picked} of {total}</span></div>',
         unsafe_allow_html=True)
 
 
 picked_online = sum(1 for t, _ in ONLINE_TOOLS if st.session_state.get(f"tool_{t}"))
 picked_offline = sum(1 for t, _ in OFFLINE_TOOLS if st.session_state.get(f"tool_{t}"))
 
-col_on, col_off = st.columns(2)
+col_on, col_off = st.columns(2, gap="large")
 chosen, tool_comps = {}, {}
 
 with col_on:
-    group_header("sb-online", "Online &middot; psychometrics", picked_online, len(ONLINE_TOOLS))
+    group_header("", "Online psychometrics", picked_online, len(ONLINE_TOOLS))
     for tool, blurb in ONLINE_TOOLS:
-        on = st.checkbox(f"**{tool}** - {blurb}", key=f"tool_{tool}")
+        on = st.checkbox(f"**{tool}**  :gray[{blurb}]", key=f"tool_{tool}")
         chosen[tool] = on
         if tool == "SJT":
             sjt_variant = (st.selectbox("SJT type", ["Managerial", "Executive"],
@@ -308,10 +399,10 @@ with col_on:
             tool_comps[tool] = picked
 
 with col_off:
-    group_header("sb-offline", "Offline &middot; consultant writes rubrics",
+    group_header("off", "Exercises and interview",
                  picked_offline, len(OFFLINE_TOOLS))
     for tool, blurb in OFFLINE_TOOLS:
-        on = st.checkbox(f"**{tool}** - {blurb}", key=f"tool_{tool}")
+        on = st.checkbox(f"**{tool}**  :gray[{blurb}]", key=f"tool_{tool}")
         chosen[tool] = on
         picked = comp_picker(tool, on)
         if picked is not None:
@@ -342,32 +433,32 @@ show_summary = st.checkbox(
     "Add the competency summary table to Detailed Integration", value=False,
     help="Individual / Cohort / Ideal / Previous DC")
 
-st.markdown("**Feedback section**")
+st.markdown('<div class="sb-sub">Feedback section</div>', unsafe_allow_html=True)
 st.caption("Tick either, both or neither. Nothing is added unless you tick it.")
 want_tchart = st.checkbox(
-    "T Chart", value=False, key="fb_tchart",
+    "T Chart", key="fb_tchart",
     help="Strength and development areas with observations, checked against the ratings")
 want_comments = st.checkbox(
-    "Assessor comments", value=False, key="fb_comments",
+    "Assessor comments", key="fb_comments",
     help="One comment box per competency, beside its rating")
 
 # --------------------------------------------------------------------------- 4. integration
 _step("4", "Integration sheet",
       "Optional. A second workbook that collects every completed scoresheet into one row "
       "per participant.")
-want_integ = st.checkbox("Add an integration sheet", value=False, key="integ_on")
+want_integ = st.checkbox("Add an integration sheet", key="integ_on")
 
 integ_points, client_heads, email_head, heads_error = [], [], None, None
 want_client = False
 if want_integ:
-    st.markdown("**Data points**")
+    st.markdown('<div class="sb-sub">Data points</div>', unsafe_allow_html=True)
     _offer = list(integ.DATA_POINTS)
     if want_tchart:
-        _offer.append(("tchart", "T Chart - areas and observations"))
+        _offer.append(("tchart", "T Chart, areas and observations"))
     if want_comments:
-        _offer.append(("comments", "Assessor comments - one column per competency"))
+        _offer.append(("comments", "Assessor comments, one column per competency"))
     for _k, _label in _offer:
-        if st.checkbox(_label, value=False, key=f"integ_pt_{_k}"):
+        if st.checkbox(_label, key=f"integ_pt_{_k}"):
             integ_points.append(_k)
     if "tools" in integ_points:
         st.caption("One score per tool per competency. Offline tools use the average of their "
@@ -375,7 +466,7 @@ if want_integ:
     if not (want_tchart or want_comments):
         st.caption("To include written feedback, tick a feedback section in step 3.")
 
-    want_client = st.checkbox("Add the client's own columns", value=False, key="integ_client",
+    want_client = st.checkbox("Add the client's own columns", key="integ_client",
                               help="Employee ID, department, grade and so on")
     if want_client:
         st.caption("Upload the headings only, without participant data. The list itself is "
@@ -425,10 +516,11 @@ if want_client and not client_heads:
 elif want_client and email_head is None:
     blockers.append("Choose which client heading is the participant's email in step 4.")
 
-dc_name = st.text_input("File name (optional)", placeholder="e.g. Navitasys_DC_June")
+dc_name = st.text_input("Project name (optional)", placeholder="e.g. Leadership DC June", key="dc_name")
 
-for b in blockers:
-    st.warning(b)
+if framework or selected:                  # an untouched page has nothing to warn about yet
+    for b in blockers:
+        st.warning(b)
 
 cfg_sig = repr((tuple(framework or ()), tuple(selected),
                 sjt_variant, mq_mode, verify_metric, online_paste, show_summary,
@@ -438,8 +530,8 @@ cfg_sig = repr((tuple(framework or ()), tuple(selected),
 
 feedback_label = " + ".join(
     [n for n, on in (("T Chart", want_tchart), ("Comments", want_comments)) if on]) or "None"
-st.caption(f"Feedback section: {feedback_label} · "
-           f"Integration sheet: {'yes' if want_integ else 'no'}")
+st.caption(f"Feedback section: {feedback_label}. "
+           f"Integration sheet: {'yes' if want_integ else 'no'}.")
 
 if st.button("Build scoresheet", type="primary", disabled=bool(blockers)):
     st.session_state.pop("result", None)
@@ -469,9 +561,9 @@ if st.button("Build scoresheet", type="primary", disabled=bool(blockers)):
         st.session_state.result = buf.getvalue()
         st.session_state.result_name = _safe_name(dc_name) + ".xlsx"
         st.session_state.result_sig = cfg_sig
-        st.session_state.info = (f"{_n(len(comps_list), 'competency', 'competencies')} · "
-                                 f"{_n(len(framework), 'behaviour')} · "
-                                 f"{_n(len(selected), 'tool')}")
+        st.session_state.info = (f"{_n(len(comps_list), 'competency', 'competencies')}, "
+                                 f"{_n(len(framework), 'behaviour')} and "
+                                 f"{_n(len(selected), 'tool')}, in {len(wb.sheetnames)} tabs.")
         st.session_state.warnings = fw_warnings
     except ValueError as e:
         st.error(str(e))
@@ -482,11 +574,14 @@ if st.session_state.get("result"):
     if st.session_state.get("result_sig") != cfg_sig:
         st.info("Settings have changed since this was built - build again to include them.")
     else:
-        st.success("Ready · " + st.session_state.info)
+        _two = bool(st.session_state.get("integration"))
+        st.markdown(
+            f'<div class="sb-done"><b>Your {"workbooks are" if _two else "scoresheet is"} ready</b>'
+            f'<span>{_esc(st.session_state.info)}</span></div>', unsafe_allow_html=True)
     for w in st.session_state.get("warnings", []):
         st.warning(w)
     st.download_button(
-        "Download scoresheet",
+        "Download scoresheet", type="primary",
         data=st.session_state.result,
         file_name=st.session_state.result_name,
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -494,7 +589,7 @@ if st.session_state.get("result"):
 
     if st.session_state.get("integration"):
         st.download_button(
-            "Download integration workbook",
+            "Download integration workbook", type="primary",
             data=st.session_state.integration,
             file_name=st.session_state.integration_name,
             mime="application/vnd.ms-excel.sheet.macroEnabled.12",
@@ -503,46 +598,64 @@ if st.session_state.get("result"):
                    "If Excel blocks the buttons: close the file, right-click it, choose "
                    "Properties, tick Unblock, then reopen and enable content.")
 
-# --------------------------------------------------------------------------- live summary
-# Rendered last so it reflects every choice made above; appears in the sidebar, where it
-# stays visible while the form is scrolled.
+# --------------------------------------------------------------------------- live panel
+# Rendered last so it reflects every choice made above. The matrix is the same map the
+# workbook is built from: a row per competency, a column per tool.
+def matrix(comps, tools):
+    size = 19 if len(tools) <= 8 else 13
+    out = [f'<div class="mx" role="img" aria-label="Which tools measure each competency" '
+           f'style="grid-template-columns:140px repeat({len(tools)},{size}px)"><div></div>']
+    out += [f'<div class="t">{_esc(t)}</div>' for t in tools]
+    for c in comps:
+        out.append(f'<div class="c">{_esc(c)}</div>')
+        for t in tools:
+            hit = c in tool_comps.get(t, comps)
+            css = "no" if not hit else ("on" if g.TOOLS[t]["family"] == "online" else "of")
+            say = f"{t} {'measures' if hit else 'does not measure'} {c}"
+            out.append(f'<div class="x {css}" title="{_esc(say)}"></div>')
+    return "".join(out) + "</div>"
+
+
+in_matrix = [t for t in selected if not (t == "MQ" and mq_mode == "low-high")]
+panel = ['<div class="rl"><div class="rl-name">Scoresheet Builder</div>'
+         '<div class="rl-org">SHL Development Centres</div>']
+if comps_list and in_matrix:
+    panel.append(matrix(comps_list, in_matrix)
+                 + '<div class="key"><span><i style="background:#35B3B0"></i>Online</span>'
+                   '<span><i style="background:#E0B25C"></i>Exercise</span>'
+                   '<span><i style="background:#050B17"></i>Not measured</span></div>')
+else:
+    ghost = '<div class="x gh"></div>' * 8
+    panel.append('<div class="mx" style="grid-template-columns:'
+                 + ("140px repeat(8,20px)" if comps_list else "repeat(8,1fr)")
+                 + ';justify-content:stretch">'
+                 + ("".join(f'<div class="c">{_esc(c)}</div>{ghost}' for c in comps_list)
+                    or ghost * 6) + "</div>"
+        '<div class="rl-note" style="margin-top:12px">'
+        + ("Tick a tool to see what it measures." if comps_list else
+           "Your competencies and tools will map out here as you choose them.") + "</div>")
+
+rows = []
+if framework:
+    rows += [("Competencies", len(comps_list)), ("Behaviours", len(framework))]
+if selected:
+    rows.append(("Tools", len(selected)))
+if chosen.get("SJT"):
+    rows.append(("SJT", sjt_variant))
+if chosen.get("MQ"):
+    rows.append(("MQ rubric", "Low / High" if mq_mode == "low-high" else "Rating 1-5"))
+if chosen.get("Verify"):
+    rows.append(("Verify", verify_metric))
+if any_online:
+    rows.append(("Stens", "Pasted" if online_paste else "Typed"))
+rows += [("Summary table", "On" if show_summary else "Off"),
+         ("Feedback section", feedback_label),
+         ("Integration sheet", "Yes" if want_integ else "No")]
+panel.append('<div class="rl-h">This build</div>' + "".join(
+    f'<div class="rl-row"><span>{_esc(k)}</span><span>{_esc(v)}</span></div>' for k, v in rows))
+if blockers:
+    panel.append('<div class="rl-h">Still to do</div>' + "".join(
+        f'<div class="rl-note" style="margin-bottom:7px">{_esc(b)}</div>' for b in blockers))
+panel.append("</div>")
 with st.sidebar:
-    st.markdown('<div class="sb-sum-h">This build</div>', unsafe_allow_html=True)
-    if framework:
-        st.markdown(
-            f'<div class="sb-line"><span>Competencies</span><span>{len(comps_list)}</span></div>'
-            f'<div class="sb-line"><span>Behaviours</span><span>{len(framework)}</span></div>',
-            unsafe_allow_html=True)
-    else:
-        st.markdown('<div class="sb-none">No framework yet</div>', unsafe_allow_html=True)
-
-    st.markdown('<div class="sb-sum-h">Tools</div>', unsafe_allow_html=True)
-    if selected:
-        st.markdown("".join(f'<span class="sb-pill">{_esc(t)}</span>' for t in selected),
-                    unsafe_allow_html=True)
-        if framework:
-            st.caption(f"{sum(1 for t in selected if g.TOOLS[t]['family'] == 'online')} online, "
-                       f"{sum(1 for t in selected if g.TOOLS[t]['family'] == 'offline')} offline")
-    else:
-        st.markdown('<div class="sb-none">No tools ticked</div>', unsafe_allow_html=True)
-
-    st.markdown('<div class="sb-sum-h">Settings</div>', unsafe_allow_html=True)
-    rows = []
-    if chosen.get("SJT"):
-        rows.append(("SJT", sjt_variant))
-    if chosen.get("MQ"):
-        rows.append(("MQ rubric", "Low / High" if mq_mode == "low-high" else "Rating 1-5"))
-    if chosen.get("Verify"):
-        rows.append(("Verify", verify_metric))
-    if any_online:
-        rows.append(("Stens", "Pasted" if online_paste else "Typed"))
-    rows.append(("Summary table", "On" if show_summary else "Off"))
-    rows.append(("Feedback section", feedback_label))
-    rows.append(("Integration sheet", "Yes" if want_integ else "No"))
-    st.markdown("".join(f'<div class="sb-line"><span>{_esc(k)}</span><span>{_esc(v)}</span></div>'
-                        for k, v in rows), unsafe_allow_html=True)
-
-    if blockers:
-        st.markdown('<div class="sb-sum-h">Before building</div>', unsafe_allow_html=True)
-        for b in blockers:
-            st.caption(b)
+    st.markdown("".join(panel), unsafe_allow_html=True)

@@ -8,6 +8,7 @@ project is written here as data on a very hidden Config sheet, from the layout t
 generator.build_with_layout returns.
 """
 import io
+import zipfile
 from pathlib import Path
 
 import openpyxl
@@ -15,7 +16,10 @@ import xlsxwriter
 
 VBA_BIN = Path(__file__).parent / "macro" / "vbaProject.bin"
 FONT = "Montserrat"
-NAVY, SOFT, GREY = "#1F3864", "#D9E1F2", "#F2F2F2"
+NAVY, SOFT = "#1F3864", "#D9E1F2"
+DEEP, TEAL, PALE = "#14264A", "#0E7C86", "#F3F5F8"
+# dashboard buttons in the order they are drawn, and the macro each one runs
+BUTTONS = ["SelectFolder", "CheckFiles", "BuildIntegration", "ExportForClient"]
 
 # (key, label) of the data points a consultant can ask for
 DATA_POINTS = [("competency", "Competency ratings"), ("behaviour", "Behaviour ratings"),
@@ -148,8 +152,6 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     edge = {"border": 1, "border_color": "#BFBFBF"}
     head = fmt(bold=True, font_color="#FFFFFF", bg_color=NAVY, align="center", text_wrap=True, **edge)
     sub = fmt(bold=True, bg_color=SOFT, align="center", text_wrap=True, **edge)
-    text = fmt(text_wrap=True, **edge)
-    bold = fmt(bold=True, **edge)
     plain = fmt()
 
     dash, people, out, log, cfg = (wb.add_worksheet(n) for n in (
@@ -159,41 +161,65 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
         ws.hide_gridlines(2)
 
     # ---- Dashboard (cell positions are constants in the macro) ----
-    dash.set_column("A:A", 3, plain)
-    dash.set_column("B:G", 23, plain)
-    dash.set_row(1, 34)
-    dash.merge_range("B2:F2", (project + "  |  " if project else "") + "Integration",
-                     fmt(bold=True, font_size=16, font_color="#FFFFFF", bg_color=NAVY, indent=1))
-    dash.set_row(4, 24)
-    dash.write("B5", "Scoresheets folder", bold)
-    dash.merge_range("C5:F5", "", fmt(bg_color="#DDEBF7", **edge))
-    dash.set_row(7, 32)
-    for col, cap, macro in ((1, "1  Select folder", "SelectFolder"),
-                            (2, "2  Check files", "CheckFiles"),
-                            (3, "3  Build integration sheet", "BuildIntegration"),
-                            (4, "4  Export for client", "ExportForClient")):
-        dash.insert_button(7, col, {"macro": macro, "caption": cap, "width": 158, "height": 38,
-                                    "x_offset": 2, "y_offset": 2})
-    big = fmt(bold=True, font_size=16, align="center", **edge)
-    dash.set_row(11, 32)
-    for col, lab in zip("BCDEF", ("Scoresheets found", "Ready", "Needs attention", "Not used",
-                                  "No scoresheet yet")):
-        dash.write(f"{col}11", lab, head)
-        dash.write(f"{col}12", "" if (client or col != "F") else "n/a", big)
-    dash.set_row(13, 44)
-    dash.merge_range("B14:F14", "", fmt(text_wrap=True, bg_color=GREY, **edge))
-    dash.merge_range("B16:F16", "Configuration", head)
+    dash.hide_row_col_headers()
+    dash.set_column("A:A", 4, plain)
+    dash.set_column("B:F", 24, plain)
+    dash.set_column("G:G", 4, plain)
+    dash.set_column("H:XFD", None, None, {"hidden": True})
+    band = fmt(bg_color=DEEP)
+    for r, h in ((0, 16), (1, 34), (2, 24), (3, 16)):
+        dash.set_row(r, h)
+        for c in range(7):
+            dash.write_blank(r, c, None, band)
+    dash.write_string("B2", project or "Integration",
+                      fmt(bold=True, font_size=20, font_color="#FFFFFF", bg_color=DEEP))
+    dash.write_string("B3", "Participant integration" if project else "One row per participant",
+                      fmt(font_size=11, font_color="#C3CFE2", bg_color=DEEP))
+    dash.set_row(4, 34)
+    dash.write("B5", "Scoresheets folder", fmt(bold=True, bottom=1, bottom_color="#C9D2E0"))
+    dash.merge_range("C5:F5", "", fmt(font_color="#0E7C86", bottom=1, bottom_color="#C9D2E0"))
+    dash.set_row(6, 10)
+    dash.set_row(7, 38)
+    for col, cap, fill in ((1, "1  Select folder", TEAL), (2, "2  Check files", TEAL),
+                           (3, "3  Build integration", TEAL),
+                           (4, "4  Export for client", DEEP)):
+        dash.insert_textbox(7, col, cap, {
+            "width": 170, "height": 42, "x_offset": 1, "y_offset": 4, "object_position": 3,
+            "font": {"name": FONT, "size": 9, "bold": True, "color": "#FFFFFF"},
+            "align": {"vertical": "middle", "horizontal": "center"},
+            "fill": {"color": fill}, "line": {"none": True}})
+    dash.set_row(8, 16)
+    dash.set_row(10, 22)
+    dash.set_row(11, 48)
+    for col, lab, tone in zip("BCDEF", ("Scoresheets found", "Ready", "Needs attention", "Not used",
+                                        "No scoresheet yet"),
+                              (DEEP, "#3C9A5F", "#D9A02B", "#C94F4F", "#7C93BC")):
+        dash.write(f"{col}11", lab, fmt(font_color="#5B6880", indent=1, bg_color=PALE,
+                                        top=5, top_color=tone))
+        dash.write(f"{col}12", "" if (client or col != "F") else "n/a",
+                   fmt(bold=True, font_size=24, font_color="#16233B", align="left", indent=1,
+                       bg_color=PALE))
+    dash.set_row(13, 46)
+    dash.merge_range("B14:F14", "", fmt(text_wrap=True, font_size=10, font_color="#16233B"))
+    dash.set_row(15, 24)
+    dash.merge_range("B16:F16", "Configuration",
+                     fmt(bold=True, font_size=12, bottom=2, bottom_color=DEEP))
     names = dict(DATA_POINTS + FEEDBACK_POINTS)
     chosen = [names[k] for k, _ in DATA_POINTS + FEEDBACK_POINTS if k in points]
     rows = [("Data points", ", ".join(chosen)),
             ("Client columns", ", ".join(client) if client else "None"),
             ("Matched by", email_heading if client else "Not needed")] + list(settings or [])
+    rule = {"bottom": 1, "bottom_color": "#DDE3EC"}
     for i, (k, v) in enumerate(rows):
-        dash.write_string(16 + i, 1, k, bold)
-        dash.merge_range(16 + i, 2, 16 + i, 5, "", text)
-        dash.write_string(16 + i, 2, str(v), text)
-        dash.set_row(16 + i, 15 * max(1, -(-len(str(v)) // 85)) + 3)
+        value = fmt(text_wrap=True, **rule)
+        dash.write_string(16 + i, 1, k, fmt(font_color="#5B6880", **rule))
+        dash.merge_range(16 + i, 2, 16 + i, 5, "", value)
+        dash.write_string(16 + i, 2, str(v), value)
+        dash.set_row(16 + i, 14 * max(1, -(-len(str(v)) // 85)) + 9)
+    dash.set_first_sheet()
     dash.protect()
+    for ws, tone in ((dash, DEEP), (people, "#7C93BC"), (out, TEAL), (log, "#D9A02B")):
+        ws.set_tab_color(tone)
 
     # ---- Participant Details ----
     for c, h in enumerate(client):
@@ -268,4 +294,21 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     cfg.very_hidden()
     dash.activate()
     wb.close()
-    return buf.getvalue()
+    return _wire_buttons(buf.getvalue())
+
+
+def _wire_buttons(data):
+    """Assign the macros to the dashboard's shapes. XlsxWriter can only attach a macro to the
+    plain grey form button, so the shape's own macro attribute is filled in here."""
+    src, out = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            body = src.read(item)
+            if item.filename == "xl/drawings/drawing1.xml":
+                if body.count(b'<xdr:sp macro=""') != len(BUTTONS):
+                    raise RuntimeError("The dashboard buttons were not drawn as expected.")
+                for name in BUTTONS:
+                    body = body.replace(b'<xdr:sp macro=""',
+                                        f'<xdr:sp macro="[0]!{name}"'.encode(), 1)
+            dst.writestr(item, body)
+    return out.getvalue()

@@ -103,9 +103,9 @@ Public Sub BuildIntegration()
     If ChosenFolder() = "" Then Exit Sub
     If RunIntegration(ChosenFolder(), True) Then
         ThisWorkbook.Worksheets(SH_OUT).Activate
-        MsgBox lastMessage, vbInformation, "Build integration sheet"
+        MsgBox lastMessage, vbInformation, "Build integration"
     Else
-        MsgBox lastMessage, vbExclamation, "Build integration sheet"
+        MsgBox lastMessage, vbExclamation, "Build integration"
     End If
 End Sub
 
