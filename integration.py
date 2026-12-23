@@ -36,6 +36,23 @@ FEEDBACK_POINTS = [("tchart", "T Chart"), ("comments", "Assessor comments")]
 # the three groups on the client's summary page, top to bottom
 GROUPS = ["Strong Potential", "Nurture for Today and Tomorrow", "Nurture for Today"]
 
+# how the groups are cut: (key, label). SHL's benchmarks are the averages for the top group
+# (at or above) and the bottom group (below).
+CUT_MODES = [("sd", "Standard deviation"), ("shl", "SHL benchmarks (3.5 and 2.5)"),
+             ("custom", "Custom cut-offs")]
+SHL_CUTS = (3.5, 2.5)
+
+
+def _cuts(mode, custom):
+    """(high, low) for a fixed mode, or None for standard deviation."""
+    if mode == "sd":
+        return None
+    high, low = SHL_CUTS if mode == "shl" else custom
+    if not 1 <= low < high <= 5:
+        raise ValueError("The Strong Potential cut-off must be higher than the Nurture for "
+                         "Today one, and both must be between 1 and 5.")
+    return high, low
+
 
 def read_headings(source):
     """The heading row of a client file: the first row with two or more filled cells (a lone
@@ -135,16 +152,18 @@ def _anchors(layout, fields):
 
 def build_integration_workbook(layout, points, project="", client_headings=None,
                                email_heading=None, settings=None, client_text=False,
-                               score_tools=None):
+                               score_tools=None, cut_mode="sd", custom_cuts=None):
     """points: keys from DATA_POINTS / FEEDBACK_POINTS. client_headings: the client's own
     columns, in order; email_heading says which of them identifies the participant.
     score_tools: which tools the "tools" data point covers, each as one score per competency;
     None means all of them. client_text: whether T Chart or assessor comment columns stay in the client copy.
+    cut_mode: a key from CUT_MODES; custom_cuts: (high, low) for "custom".
     settings: [(label, value)] shown on the dashboard. Returns the .xlsm as bytes."""
     points = set(points)
     fields = _fields(layout, points, score_tools)
     if not any(f[0] for f in fields):
         raise ValueError("Choose at least one data point for the integration sheet.")
+    cuts = _cuts(cut_mode, custom_cuts)
     client = list(client_headings or [])
     if client and email_heading not in client:
         raise ValueError("Choose which client heading holds the participant's email.")
@@ -240,6 +259,9 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
               if "tools" in points else []),
             ("Client columns", ", ".join(client) if client else "None"),
             ("Matched by", email_heading if client else "Not needed")] + list(settings or [])
+    rows.append(("Potential groups", "Standard deviation" if not cuts else
+                 f"{'SHL benchmarks' if cut_mode == 'shl' else 'Custom cut-offs'}: "
+                 f"{cuts[0]:.2f} and {cuts[1]:.2f}"))
     if points & {"tchart", "comments"}:
         rows.append(("Written feedback in client copy", "Yes" if client_text else "No"))
     rule = {"bottom": 1, "bottom_color": "#DDE3EC"}
@@ -262,7 +284,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     else:
         people.hide()
 
-    _summary_page(summ, fmt, project, layout)
+    _summary_page(summ, fmt, project, layout, cut_mode, cuts)
 
     # ---- Integration: two heading rows, data from row 3 ----
     n_id = len(ids)
@@ -311,6 +333,8 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
             ("has_client", "yes" if client else "no"), ("n_id", str(n_id)),
             ("n_fields", str(len(fields))), ("n_anchors", str(len(anchors))),
             ("client_text", "yes" if client_text else "no"),
+            ("cut_mode", cut_mode), ("cut_high", f"{cuts[0]:.2f}" if cuts else "-"),
+            ("cut_low", f"{cuts[1]:.2f}" if cuts else "-"),
             ("export_name", (project + " Integration").strip())]
     for i, (k, v) in enumerate(keys):
         cfg.write_string(2 + i, 0, k)
@@ -331,7 +355,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     return _wire_buttons(buf.getvalue())
 
 
-def _summary_page(ws, fmt, project, layout):
+def _summary_page(ws, fmt, project, layout, cut_mode, cuts):
     """The client's first page: counts, the three groups and competency averages. The labels
     are laid out here; the macro fills in the numbers (its SUM_ constants match these rows)."""
     comps = [c for c, _, _ in layout["groups"]]
@@ -392,8 +416,14 @@ def _summary_page(ws, fmt, project, layout):
         ws.write_blank(r, 4, None, pct)
         ws.write_blank(r, 5, None, bar)
         bars(r, colour, 1)
-    ws.write_string("B15", "Groups are relative to these participants: one standard deviation above "
-                           "or below their average score.", fmt(italic=True, font_color="#5B6880"))
+    if not cuts:
+        note = ("Groups are relative to these participants: one standard deviation above or "
+                "below their average score.")
+    elif cut_mode == "shl":
+        note = f"Groups use SHL benchmark scores of {cuts[0]:.2f} and {cuts[1]:.2f}."
+    else:
+        note = f"Groups use agreed cut-off scores of {cuts[0]:.2f} and {cuts[1]:.2f}."
+    ws.write_string("B15", note, fmt(italic=True, font_color="#5B6880"))
     ws.set_row(14, 22)
 
     ws.write_string("B16", "Average by competency", title)

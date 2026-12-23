@@ -23,7 +23,8 @@ Private Const CFG_FIRST As Long = 3
 Private Const SUM_GROUPS As Long = 11
 Private Const SUM_COMPS As Long = 18
 Private Const COMP_BLOCK As String = "Competency rating"
-' how many standard deviations from the group's average mark the top and bottom groups
+' how many standard deviations from the group's average mark the top and bottom groups,
+' when Config asks for that; otherwise Config gives two fixed cut-offs
 Private Const SD_CUT As Double = 1
 Private Const G_TOP As Long = 1
 Private Const G_MID As Long = 2
@@ -34,6 +35,8 @@ Private Const ST_READY As Long = 0
 Private Const ST_FIX As Long = 1
 Private Const ST_UNUSED As Long = 2
 Private Const ST_IGNORED As Long = 3
+Private Const ST_UNREAD As Long = -1
+Private Const READ_TRIES As Long = 3
 
 ' --- configuration ---
 Private cfgBuild As String
@@ -78,6 +81,9 @@ Private sumMean As Double
 Private sumSd As Double
 Private sumMin As Double
 Private sumMax As Double
+Private cutFixed As Boolean
+Private cutHigh As Double
+Private cutLow As Double
 
 ' --- client list ---
 Private nPpl As Long
@@ -165,7 +171,7 @@ End Function
 ' ------------------------------------------------------------------ main run
 
 Public Function RunIntegration(folderPath As String, doBuild As Boolean) As Boolean
-    Dim files() As String, nFiles As Long, i As Long, oldCalc As Variant
+    Dim files() As String, nFiles As Long, i As Long, t As Long, oldCalc As Variant
     Dim oldSec As Variant
     RunIntegration = False
     lastMessage = ""
@@ -205,7 +211,20 @@ Public Function RunIntegration(folderPath As String, doBuild As Boolean) As Bool
     ReDim recGroup(1 To nRec)
     For i = 1 To nFiles
         Application.StatusBar = "Reading scoresheet " & i & " of " & nFiles
-        ReadOne i, files(i)
+        ' A file counts as unread until ReadOne has finished with it, so one that is cut
+        ' short is tried again, and never passes for a complete scoresheet.
+        For t = 1 To READ_TRIES
+            recStatus(i) = ST_UNREAD
+            recNote(i) = ""
+            ReadOne i, files(i)
+            If recStatus(i) <> ST_UNREAD Then Exit For
+            CloseIfOpen files(i)
+        Next t
+        If recStatus(i) = ST_UNREAD Then
+            recPath(i) = files(i)
+            recStatus(i) = ST_UNUSED
+            recNote(i) = "Could not be read to the end. Check files again, or open it to see what is wrong."
+        End If
     Next i
 
     FindDuplicates
@@ -239,7 +258,6 @@ Private Sub ReadOne(i As Long, p As String)
     Dim vals() As Variant, note As String, sheetName As String
 
     recPath(i) = p
-    recStatus(i) = ST_READY
     If IsOpenAlready(p) Then
         recStatus(i) = ST_UNUSED
         recNote(i) = "A file with this name is open in Excel. Close it and run again."
@@ -297,11 +315,13 @@ Private Sub ReadOne(i As Long, p As String)
     note = ReadValues(wb, vals)
     recVals(i) = vals
     If recEmail(i) = "" Then note = JoinNote("Participant email is blank", note)
+    wb.Close False
+    recNote(i) = note
     If note <> "" Then
         recStatus(i) = ST_FIX
-        recNote(i) = note
+    Else
+        recStatus(i) = ST_READY
     End If
-    wb.Close False
 End Sub
 
 ' Reads every configured value and describes what is missing, grouped by block.
@@ -574,8 +594,9 @@ Private Sub PutValue(c As Object, v As Variant)
     End If
 End Sub
 
-' Overall score = the plain average of a participant's competency ratings. The group's own
-' average and standard deviation then split it in three. Anyone with a rating missing is
+' Overall score = the plain average of a participant's competency ratings. It is split in
+' three, either by the group's own average and standard deviation (at or beyond the cut on
+' both sides) or by fixed cut-offs (top: at or above the higher; bottom: below the lower). Anyone with a rating missing is
 ' left out of that sum, because their average would not be comparable.
 Private Sub GroupParticipants()
     Dim i As Long, k As Long, n As Long, gap As Boolean, total As Double, vals As Variant
@@ -618,21 +639,33 @@ Private Sub GroupParticipants()
         If recGroup(i) = G_MID Then sq = sq + (recScore(i) - sumMean) ^ 2
     Next i
     sumSd = Sqr(sq / nScored)
+    cutFixed = (CfgValue("cut_mode") <> "sd")
+    If cutFixed Then
+        ' Val reads a full stop as the decimal point whatever the computer's region
+        cutHigh = Val(CfgValue("cut_high"))
+        cutLow = Val(CfgValue("cut_low"))
+    Else
+        cutHigh = sumMean + SD_CUT * sumSd
+        cutLow = sumMean - SD_CUT * sumSd
+    End If
     If Not CanSplit() Then Exit Sub
     For i = 1 To nRec
         If recGroup(i) = G_MID Then
-            If recScore(i) >= sumMean + SD_CUT * sumSd - 0.000001 Then
+            If recScore(i) >= cutHigh - 0.000001 Then
                 recGroup(i) = G_TOP
-            ElseIf recScore(i) <= sumMean - SD_CUT * sumSd + 0.000001 Then
+            ElseIf cutFixed Then
+                If recScore(i) < cutLow - 0.000001 Then recGroup(i) = G_LOW
+            ElseIf recScore(i) <= cutLow + 0.000001 Then
                 recGroup(i) = G_LOW
             End If
         End If
     Next i
 End Sub
 
-' With fewer than three people, or identical scores, there is no spread to split on.
+' Fixed cut-offs suit any group. For a standard deviation, fewer than three people or
+' identical scores leave no spread to split on.
 Private Function CanSplit() As Boolean
-    CanSplit = (nScored >= 3 And sumSd > 0.0001)
+    CanSplit = cutFixed Or (nScored >= 3 And sumSd > 0.0001)
 End Function
 
 Private Function GroupName(g As Long) As String
@@ -665,9 +698,10 @@ Private Sub WriteSummary()
         ws.Range("F" & r).Value = ws.Range("E" & r).Value
     Next g
     If CanSplit() Then
-        ws.Range("C" & (SUM_GROUPS)).Value = Format(sumMean + SD_CUT * sumSd, "0.00") & " and above"
+        ws.Range("C" & (SUM_GROUPS)).Value = Format(cutHigh, "0.00") & " and above"
         ws.Range("C" & (SUM_GROUPS + 1)).Value = "Between the two"
-        ws.Range("C" & (SUM_GROUPS + 2)).Value = Format(sumMean - SD_CUT * sumSd, "0.00") & " and below"
+        ws.Range("C" & (SUM_GROUPS + 2)).Value = IIf(cutFixed, "Below " & Format(cutLow, "0.00"), _
+                                                     Format(cutLow, "0.00") & " and below")
     Else
         ws.Range("C" & (SUM_GROUPS)).Value = "-"
         ws.Range("C" & (SUM_GROUPS + 1)).Value = "All scores"
@@ -813,7 +847,7 @@ Private Sub WriteCounts(doBuild As Boolean)
     If waiting > 0 Then msg = msg & " " & Plural(waiting, "participant") & " without a scoresheet."
     If cfgHasClient And nPpl = 0 Then msg = msg & " Participant Details is empty, so client columns are blank."
     If pplNoEmail > 0 Then msg = msg & " " & Plural(pplNoEmail, "row") & " in Participant Details without an email."
-    If doBuild And nScored < 10 Then
+    If doBuild And Not cutFixed And nScored < 10 Then
         msg = msg & " Only " & Plural(nScored, "complete score") & ", so treat the Summary groups as rough."
     End If
     If n(1) + n(2) + waiting > 0 Then msg = msg & " See the File Check tab."
@@ -1127,6 +1161,16 @@ Private Function IsOpenAlready(p As String) As Boolean
         If LCase(w.Name) = LCase(FileOf(p)) Then IsOpenAlready = True
     Next w
 End Function
+
+' Only for a file this run opened itself: ReadOne refuses any that were open beforehand.
+Private Sub CloseIfOpen(p As String)
+    Dim w As Object
+    On Error Resume Next
+    For Each w In Application.Workbooks
+        If LCase(w.FullName) = LCase(p) Then w.Close False
+    Next w
+    On Error GoTo 0
+End Sub
 
 ' A dummy password makes a protected file fail straight away. Without one Excel would stop
 ' the whole run to ask for it. Files that have no password ignore it.

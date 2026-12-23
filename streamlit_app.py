@@ -134,7 +134,7 @@ def start_fresh():
         del ss[k]
     for k in ticks + ["integ_on", "integ_client", "integ_client_text"]:
         ss[k] = False
-    ss["fw_mode"], ss["dc_name"] = "Upload file", ""
+    ss["fw_mode"], ss["dc_name"], ss["integ_cut"] = "Upload file", "", "sd"
 
 
 def load_example():
@@ -500,6 +500,7 @@ want_integ = st.checkbox("Add an integration sheet", key="integ_on")
 integ_points, client_heads, email_head, heads_error = [], [], None, None
 score_tools = []
 want_client = client_text = False
+cut_mode, custom_cuts = "sd", None
 if want_integ:
     st.markdown('<div class="sb-sub">Data points</div>', unsafe_allow_html=True)
     _offer = list(integ.DATA_POINTS)
@@ -531,6 +532,28 @@ if want_integ:
                  "client keeps the T Chart or comment columns.")
     if not (want_tchart or want_comments):
         st.caption("To include written feedback, tick a feedback section in step 3.")
+
+    st.markdown('<div class="sb-sub">Cut-offs for the potential groups</div>',
+                unsafe_allow_html=True)
+    st.caption("The summary page sorts participants by their average competency rating into "
+               + ", ".join(integ.GROUPS[:2]) + " and " + integ.GROUPS[2] + ".")
+    st.session_state.setdefault("integ_cut", "sd")
+    cut_mode = st.radio("Cut-offs", [k for k, _ in integ.CUT_MODES], key="integ_cut",
+                        format_func=dict(integ.CUT_MODES).get, label_visibility="collapsed")
+    if cut_mode == "sd":
+        st.caption("One standard deviation above or below this group's own average.")
+    elif cut_mode == "shl":
+        st.caption(f"{integ.GROUPS[0]}: 3.5 and above. {integ.GROUPS[2]}: below 2.5. "
+                   "Everyone else is in between.")
+    else:
+        st.session_state.setdefault("integ_cut_high", integ.SHL_CUTS[0])
+        st.session_state.setdefault("integ_cut_low", integ.SHL_CUTS[1])
+        _hi, _lo = st.columns(2)
+        custom_cuts = (
+            _hi.number_input(f"{integ.GROUPS[0]}: this score and above", 1.0, 5.0, step=0.1,
+                             format="%.2f", key="integ_cut_high"),
+            _lo.number_input(f"{integ.GROUPS[2]}: below this score", 1.0, 5.0, step=0.1,
+                             format="%.2f", key="integ_cut_low"))
 
     want_client = st.checkbox("Add the client's own columns", key="integ_client",
                               help="Employee ID, department, grade and so on")
@@ -575,6 +598,9 @@ if want_integ and not integ_points:
     blockers.append("Choose at least one data point for the integration sheet in step 4.")
 if "tools" in integ_points and not score_tools:
     blockers.append("Choose which tools to show under Tool-wise scores in step 4, or untick it.")
+if custom_cuts and custom_cuts[0] <= custom_cuts[1]:
+    blockers.append(f"The {integ.GROUPS[0]} cut-off must be higher than the {integ.GROUPS[2]} "
+                    "one in step 4.")
 if want_integ and selected == ["MQ"] and mq_mode == "low-high":
     blockers.append("Low / High MQ has no competency scores - add another tool, or untick the "
                     "integration sheet.")
@@ -592,7 +618,7 @@ if framework or selected:                  # an untouched page has nothing to wa
 cfg_sig = repr((tuple(framework or ()), tuple(selected),
                 sjt_variant, mq_mode, verify_metric, online_paste, show_summary,
                 want_tchart, want_comments, want_integ, tuple(integ_points), tuple(score_tools),
-                tuple(client_heads), email_head, client_text, dc_name, repr(fw_meta),
+                tuple(client_heads), email_head, client_text, cut_mode, custom_cuts, dc_name, repr(fw_meta),
                 {k: tuple(v) for k, v in sorted(tool_comps.items())}))
 
 feedback_label = " + ".join(
@@ -616,7 +642,8 @@ if st.button("Build scoresheet", type="primary", disabled=bool(blockers)):
             integration_args = dict(
                 points=integ_points, project=_safe_name(dc_name, "").replace("_", " "),
                 client_headings=client_heads, email_heading=email_head, settings=_set,
-                client_text=client_text, score_tools=score_tools)
+                client_text=client_text, score_tools=score_tools,
+                cut_mode=cut_mode, custom_cuts=custom_cuts)
         with st.spinner("Building your workbooks. If others are building too, yours is next in line."):
             result, n_tabs, integration = build_files(cfg_sig, dict(
                 framework=framework, selected_tools=selected, sjt_variant=sjt_variant,
@@ -721,6 +748,9 @@ if any_online:
 rows += [("Summary table", "On" if show_summary else "Off"),
          ("Feedback section", feedback_label),
          ("Integration sheet", "Yes" if want_integ else "No")]
+if want_integ:
+    rows.append(("Cut-offs", {"sd": "Standard deviation", "shl": "SHL, 3.5 and 2.5"}.get(
+        cut_mode) or "{:.2f} and {:.2f}".format(*custom_cuts)))
 panel.append('<div class="rl-h">This build</div>' + "".join(
     f'<div class="rl-row"><span>{_esc(k)}</span><span>{_esc(v)}</span></div>' for k, v in rows))
 if blockers:
