@@ -7,10 +7,12 @@ selected tools, builds the multi-tab assessor scoresheet workbook:
   - a Detailed Integration sheet wiring every tool score into place
 Returns an openpyxl Workbook.
 """
+import hashlib
 from itertools import groupby
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.formatting.rule import FormulaRule
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
 # ---- constant SHL dimension libraries (captured from the sample workbook) ----
@@ -911,6 +913,43 @@ def _build_tchart(wb,framework,meta=None):
         ws.column_dimensions[c].width=w
     return ws
 
+# ---------- Assessor Comments ----------
+COMMENTS_SHEET="Assessor Comments"
+
+def _build_comments(wb,framework,meta=None):
+    """One comment box per competency, beside the competency's rating so the assessor writes
+    with the score in view. Like the T Chart, it reads Detailed Integration and never writes
+    to it. Returns {competency: comment cell}."""
+    ws=wb.create_sheet(COMMENTS_SHEET)
+    ws["A1"]="ASSESSOR COMMENTS"; ws["A1"].font=F_TITLE
+    has_theme,has_level,theme_lbl,_=_meta_cols(meta)
+    L=openpyxl.utils.get_column_letter
+    # Detailed Integration: data from row 8, rating on the first row of each competency
+    rate_c=L(int(has_theme)+1+int(has_level)+3)
+    heads=([theme_lbl] if has_theme else [])+["Competency","Rating","Comments"]
+    cols=[L(i+1) for i in range(len(heads))]
+    comp_c,rating_c,text_c=cols[-3:]
+    for c,h in zip(cols,heads): ws[f"{c}3"]=h
+    _hdr(ws,3,cols)
+    cells={}; di_row=8
+    for i,(comp,behs) in enumerate(_blocks(framework)):
+        r=4+i
+        _cellsetup(ws,r,cols)
+        if has_theme:
+            ws[f"A{r}"]=(meta.get("themes") or {}).get(comp,""); ws[f"A{r}"].alignment=A_WC
+        ws[f"{comp_c}{r}"]=comp; ws[f"{comp_c}{r}"].font=F_B; ws[f"{comp_c}{r}"].alignment=A_WV
+        src=f"'Detailed Integration'!{rate_c}{di_row}"
+        ws[f"{rating_c}{r}"]=f'=IF({src}="","",{src})'
+        ws[f"{rating_c}{r}"].fill=C_LOCK; ws[f"{rating_c}{r}"].font=F_B
+        ws[f"{rating_c}{r}"].alignment=A_CTR
+        ws[f"{text_c}{r}"].fill=C_IN
+        ws.row_dimensions[r].height=95
+        cells[comp]=f"{text_c}{r}"
+        di_row+=len(behs)
+    for c,w in zip(cols,([20] if has_theme else [])+[30,12,100]): ws.column_dimensions[c].width=w
+    ws.freeze_panes="A4"
+    return cells
+
 # ---------- Detailed Integration ----------
 def _build_di(wb,selected,framework,tool_comps,mq_mode="5-point",online_paste=True,
               meta=None,show_summary=False,sjt_variant=DEFAULT_SJT_VARIANT):
@@ -1172,9 +1211,13 @@ def _cluster_by_competency(framework):
         groups[comp].append(beh)
     return [(c, b) for c in order for b in groups[c]]
 
-def build_workbook(framework, selected_tools, sjt_variant=DEFAULT_SJT_VARIANT, tool_comps=None,
+def build_workbook(*args, **kwargs):
+    """The assessor workbook on its own. Takes the same arguments as build_with_layout."""
+    return build_with_layout(*args, **kwargs)[0]
+
+def build_with_layout(framework, selected_tools, sjt_variant=DEFAULT_SJT_VARIANT, tool_comps=None,
                    mq_mode="5-point", online_paste=True, meta=None, show_summary=False,
-                   verify_metric=DEFAULT_VERIFY_METRIC):
+                   verify_metric=DEFAULT_VERIFY_METRIC, tchart=False, comments=False):
     """framework: list of (competency, behaviour). selected_tools: subset of CANONICAL.
     sjt_variant: "Managerial" or "Executive" (shapes the SJT sheet + Onlines Data columns).
     online_paste: True = the consultant pastes the online export, so the Consultant Paste and
@@ -1182,7 +1225,12 @@ def build_workbook(framework, selected_tools, sjt_variant=DEFAULT_SJT_VARIANT, t
     created and stens are typed straight into the online tool sheets.
     tool_comps: optional {tool: [competencies]} - a tool sheet only carries the competencies
     mapped to it; unmapped competencies show as a black block in Detailed Integration.
-    Tools not in the dict get every competency."""
+    Tools not in the dict get every competency.
+    tchart / comments: the two optional feedback tabs - either, both or neither.
+
+    Returns (workbook, layout). layout says where every score sits, which is what
+    integration.py needs to collect them; layout["build_id"] is also stored in the workbook
+    as the hidden name SB_BUILD, so a scoresheet from another configuration is recognised."""
     if sjt_variant not in SJT_VARIANTS: sjt_variant=DEFAULT_SJT_VARIANT
     if verify_metric not in VERIFY_METRICS: verify_metric=DEFAULT_VERIFY_METRIC
     selected=[t for t in CANONICAL if t in selected_tools]
@@ -1204,6 +1252,8 @@ def build_workbook(framework, selected_tools, sjt_variant=DEFAULT_SJT_VARIANT, t
     wb=openpyxl.Workbook(); wb.remove(wb.active)
     selected_online=[t for t in selected if TOOLS[t]["family"]=="online"]
     has_online=bool(selected_online)
+    # Detailed Integration puts the email above the name only in this case
+    has_mapped_online=any(TOOLS[t]["family"]=="online" for t in mapped)
     if has_online and online_paste:
         _build_consultant_paste(wb)                          # consultant pastes here (first sheet)
         _build_onlines_data(wb,sjt_variant,selected_online,verify_metric)
@@ -1229,13 +1279,25 @@ def build_workbook(framework, selected_tools, sjt_variant=DEFAULT_SJT_VARIANT, t
             _build_online(wb,name,dims,filt,mq_mode,online_paste,fmeta,verify_metric)
         elif spec["kind"]=="bars": _build_bars(wb,name,filt,fmeta)
         elif spec["kind"]=="bei":  _build_bei(wb,name,filt,fmeta)
-    _build_tchart(wb,framework,meta)
+    if tchart: _build_tchart(wb,framework,meta)
+    comment_cells=_build_comments(wb,framework,meta) if comments else {}
     di_layout=_build_di(wb,mapped,framework,tc,mq_mode,online_paste,meta,show_summary,
                         sjt_variant)
     _build_integration(wb,mapped,framework,tc,di_layout)
     for ws in wb.worksheets:
         ws.sheet_view.showGridLines=False          # no gridlines
-    return wb
+    sig=repr((framework,selected,sjt_variant if "SJT" in selected else None,
+              mq_mode if "MQ" in selected else None,
+              verify_metric if "Verify" in selected else None,
+              bool(online_paste) if has_online else None,
+              {t:sorted(c) for t,c in tc.items()},
+              sorted(((meta or {}).get("themes") or {}).items()),
+              sorted(((meta or {}).get("levels") or {}).items()),bool(tchart),bool(comments)))
+    build_id=hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12]
+    wb.defined_names["SB_BUILD"]=DefinedName("SB_BUILD",attr_text=f'"{build_id}"',hidden=True)
+    di_layout.update(build_id=build_id,framework=framework,tool_comps=tc,tchart=bool(tchart),
+                     comment_cells=comment_cells,email_first=has_mapped_online and online_paste)
+    return wb, di_layout
 
 def build_template():
     """Blank framework template.
@@ -1406,5 +1468,6 @@ if __name__ == "__main__":
     ]
     build_template().save("Framework_Template.xlsx")
     build_workbook(demo, ["OPQ", "MQ", "SJT", "Case Study",
-                          "Business Role Play", "BEI"]).save("Sample_Scoresheet.xlsx")
+                          "Business Role Play", "BEI"],
+                   tchart=True, comments=True).save("Sample_Scoresheet.xlsx")
     print("Wrote Framework_Template.xlsx and Sample_Scoresheet.xlsx")

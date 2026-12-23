@@ -26,10 +26,12 @@
 | :--- | :--- |
 | `streamlit_app.py` | Interface layer |
 | `generator.py` | Processing engine |
+| `integration.py` | Companion output |
+| `macro/` | Companion output resources |
 | `.streamlit/config.toml` | Presentation settings |
 | `requirements.txt` | Dependency manifest |
 
-The two modules are deliberately separate: the engine holds no interface code, and the
+The layers are deliberately separate: the engine holds no interface code, and the
 interface holds no output logic. Either can be replaced without disturbing the other.
 
 <br>

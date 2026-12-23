@@ -13,6 +13,7 @@ import re
 import streamlit as st
 
 import generator as g
+import integration as integ
 
 st.set_page_config(page_title="Scoresheet Builder", page_icon="clipboard",
                    layout="centered", initial_sidebar_state="expanded")
@@ -341,8 +342,68 @@ show_summary = st.checkbox(
     "Add the competency summary table to Detailed Integration", value=False,
     help="Individual / Cohort / Ideal / Previous DC")
 
-# --------------------------------------------------------------------------- 4. generate
-_step("4", "Generate")
+st.markdown("**Feedback section**")
+st.caption("Tick either, both or neither. Nothing is added unless you tick it.")
+want_tchart = st.checkbox(
+    "T Chart", value=False, key="fb_tchart",
+    help="Strength and development areas with observations, checked against the ratings")
+want_comments = st.checkbox(
+    "Assessor comments", value=False, key="fb_comments",
+    help="One comment box per competency, beside its rating")
+
+# --------------------------------------------------------------------------- 4. integration
+_step("4", "Integration sheet",
+      "Optional. A second workbook that collects every completed scoresheet into one row "
+      "per participant.")
+want_integ = st.checkbox("Add an integration sheet", value=False, key="integ_on")
+
+integ_points, client_heads, email_head, heads_error = [], [], None, None
+want_client = False
+if want_integ:
+    st.markdown("**Data points**")
+    _offer = list(integ.DATA_POINTS)
+    if want_tchart:
+        _offer.append(("tchart", "T Chart - areas and observations"))
+    if want_comments:
+        _offer.append(("comments", "Assessor comments - one column per competency"))
+    for _k, _label in _offer:
+        if st.checkbox(_label, value=False, key=f"integ_pt_{_k}"):
+            integ_points.append(_k)
+    if "tools" in integ_points:
+        st.caption("One score per tool per competency. Offline tools use the average of their "
+                   "behaviour ratings, rounded to a whole number.")
+    if not (want_tchart or want_comments):
+        st.caption("To include written feedback, tick a feedback section in step 3.")
+
+    want_client = st.checkbox("Add the client's own columns", value=False, key="integ_client",
+                              help="Employee ID, department, grade and so on")
+    if want_client:
+        st.caption("Upload the headings only, without participant data. The list itself is "
+                   "pasted into the downloaded workbook, on your computer.")
+        _hf = st.file_uploader("Upload the client headings (.xlsx)", type=["xlsx", "xlsm"],
+                               key="integ_heads")
+        if _hf is not None:
+            try:
+                _hf.seek(0)
+                client_heads = integ.read_headings(_hf)
+            except ValueError as e:
+                heads_error = str(e)
+            except Exception:
+                heads_error = "The headings file couldn't be read. Save it as .xlsx and try again."
+        if heads_error:
+            st.error(heads_error)
+        elif client_heads:
+            st.markdown("".join(f'<span class="sb-pill">{_esc(h)}</span>' for h in client_heads),
+                        unsafe_allow_html=True)
+            email_head = st.selectbox(
+                "Which heading is the participant's email?", client_heads, index=None,
+                placeholder="Choose the unique identifier",
+                key="integ_email_" + str(abs(hash(tuple(client_heads)))),
+                help="Scoresheets are matched to the client's list by email, so every "
+                     "participant needs one and it must be unique.")
+
+# --------------------------------------------------------------------------- 5. generate
+_step("5", "Generate")
 
 blockers = []
 if framework is None:
@@ -354,6 +415,16 @@ if empty_tools:
     blockers.append("No competencies selected for " + ", ".join(empty_tools)
                     + " - either pick some or untick the tool.")
 
+if want_integ and not integ_points:
+    blockers.append("Choose at least one data point for the integration sheet in step 4.")
+if want_integ and selected == ["MQ"] and mq_mode == "low-high":
+    blockers.append("Low / High MQ has no competency scores - add another tool, or untick the "
+                    "integration sheet.")
+if want_client and not client_heads:
+    blockers.append("Upload the client headings in step 4, or untick the client's columns.")
+elif want_client and email_head is None:
+    blockers.append("Choose which client heading is the participant's email in step 4.")
+
 dc_name = st.text_input("File name (optional)", placeholder="e.g. Navitasys_DC_June")
 
 for b in blockers:
@@ -361,17 +432,40 @@ for b in blockers:
 
 cfg_sig = repr((tuple(framework or ()), tuple(selected),
                 sjt_variant, mq_mode, verify_metric, online_paste, show_summary,
+                want_tchart, want_comments, want_integ, tuple(integ_points),
+                tuple(client_heads), email_head, dc_name, repr(fw_meta),
                 {k: tuple(v) for k, v in sorted(tool_comps.items())}))
+
+feedback_label = " + ".join(
+    [n for n, on in (("T Chart", want_tchart), ("Comments", want_comments)) if on]) or "None"
+st.caption(f"Feedback section: {feedback_label} · "
+           f"Integration sheet: {'yes' if want_integ else 'no'}")
 
 if st.button("Build scoresheet", type="primary", disabled=bool(blockers)):
     st.session_state.pop("result", None)
+    st.session_state.pop("integration", None)
     try:
-        wb = g.build_workbook(framework, selected, sjt_variant=sjt_variant,
+        wb, layout = g.build_with_layout(framework, selected, sjt_variant=sjt_variant,
                               tool_comps=tool_comps, mq_mode=mq_mode,
                               online_paste=online_paste, meta=fw_meta,
-                              show_summary=show_summary, verify_metric=verify_metric)
+                              show_summary=show_summary, verify_metric=verify_metric,
+                              tchart=want_tchart, comments=want_comments)
         buf = io.BytesIO()
         wb.save(buf)
+        integration = None
+        if want_integ:
+            _set = [("Competencies", len(comps_list)), ("Behaviours", len(framework)),
+                    ("Tools", ", ".join(selected))]
+            if chosen.get("SJT"):
+                _set.append(("SJT type", sjt_variant))
+            if chosen.get("Verify"):
+                _set.append(("Verify maps to", verify_metric))
+            _set.append(("Feedback section", feedback_label))
+            integration = integ.build_integration_workbook(
+                layout, integ_points, _safe_name(dc_name, "").replace("_", " "),
+                client_heads, email_head, _set)
+        st.session_state.integration = integration
+        st.session_state.integration_name = _safe_name(dc_name) + "_Integration.xlsm"
         st.session_state.result = buf.getvalue()
         st.session_state.result_name = _safe_name(dc_name) + ".xlsx"
         st.session_state.result_sig = cfg_sig
@@ -397,6 +491,17 @@ if st.session_state.get("result"):
         file_name=st.session_state.result_name,
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+    if st.session_state.get("integration"):
+        st.download_button(
+            "Download integration workbook",
+            data=st.session_state.integration,
+            file_name=st.session_state.integration_name,
+            mime="application/vnd.ms-excel.sheet.macroEnabled.12",
+        )
+        st.caption("It only reads scoresheets from this same build, so keep the two together. "
+                   "If Excel blocks the buttons: close the file, right-click it, choose "
+                   "Properties, tick Unblock, then reopen and enable content.")
 
 # --------------------------------------------------------------------------- live summary
 # Rendered last so it reflects every choice made above; appears in the sidebar, where it
@@ -432,6 +537,8 @@ with st.sidebar:
     if any_online:
         rows.append(("Stens", "Pasted" if online_paste else "Typed"))
     rows.append(("Summary table", "On" if show_summary else "Off"))
+    rows.append(("Feedback section", feedback_label))
+    rows.append(("Integration sheet", "Yes" if want_integ else "No"))
     st.markdown("".join(f'<div class="sb-line"><span>{_esc(k)}</span><span>{_esc(v)}</span></div>'
                         for k, v in rows), unsafe_allow_html=True)
 
