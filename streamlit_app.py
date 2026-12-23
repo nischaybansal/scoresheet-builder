@@ -129,7 +129,7 @@ def start_fresh():
     """Back to an untouched page. Tick boxes are set to False rather than only forgotten,
     because the browser keeps showing its own last state for a key that disappears."""
     ss = st.session_state
-    ticks = [k for k in ss if k.startswith(("tool_", "fb_", "integ_pt_"))]
+    ticks = [k for k in ss if k.startswith(("tool_", "fb_", "integ_pt_", "integ_tool_"))]
     for k in list(ss):
         del ss[k]
     for k in ticks + ["integ_on", "integ_client", "integ_client_text"]:
@@ -146,8 +146,8 @@ def load_example():
         ss[f"tool_{tool}"] = True
         for i, c in enumerate(EXAMPLE_COMPS):
             ss[f"comp_{tool}_{i}"] = c in comps
-    for k in ("fb_tchart", "integ_on", "integ_pt_competency", "integ_pt_tools",
-              "integ_pt_tchart"):
+    for k in ("fb_tchart", "integ_on", "integ_pt_competency", "integ_pt_behaviour",
+              "integ_pt_tools", "integ_tool_OPQ", "integ_pt_tchart"):
         ss[k] = True
     ss["dc_name"] = "Example Project"
 
@@ -498,6 +498,7 @@ _step("4", "Integration sheet",
 want_integ = st.checkbox("Add an integration sheet", key="integ_on")
 
 integ_points, client_heads, email_head, heads_error = [], [], None, None
+score_tools = []
 want_client = client_text = False
 if want_integ:
     st.markdown('<div class="sb-sub">Data points</div>', unsafe_allow_html=True)
@@ -509,9 +510,20 @@ if want_integ:
     for _k, _label in _offer:
         if st.checkbox(_label, key=f"integ_pt_{_k}"):
             integ_points.append(_k)
-    if "tools" in integ_points:
-        st.caption("One score per tool per competency. Offline tools use the average of their "
-                   "behaviour ratings, rounded to a whole number.")
+            if _k == "tools":
+                # one level in, so it reads as part of the box just ticked
+                _, _in = st.columns([0.05, 0.95])
+                with _in:
+                    st.caption("Which tools? Each gives one score per competency, in your file and in the "
+                               "client copy. For exercises, that is their average behaviour rating, "
+                               "rounded.")
+                    for _t in selected:
+                        if _t == "MQ" and mq_mode == "low-high":
+                            continue          # a standalone profile, with no competency scores
+                        if st.checkbox(_t, key=f"integ_tool_{_t}"):
+                            score_tools.append(_t)
+                    if not selected:
+                        st.caption("Tick tools in step 2 first.")
     if {"tchart", "comments"} & set(integ_points):
         client_text = st.checkbox(
             "Include the written feedback in the client copy", key="integ_client_text",
@@ -561,6 +573,8 @@ if empty_tools:
 
 if want_integ and not integ_points:
     blockers.append("Choose at least one data point for the integration sheet in step 4.")
+if "tools" in integ_points and not score_tools:
+    blockers.append("Choose which tools to show under Tool-wise scores in step 4, or untick it.")
 if want_integ and selected == ["MQ"] and mq_mode == "low-high":
     blockers.append("Low / High MQ has no competency scores - add another tool, or untick the "
                     "integration sheet.")
@@ -577,7 +591,7 @@ if framework or selected:                  # an untouched page has nothing to wa
 
 cfg_sig = repr((tuple(framework or ()), tuple(selected),
                 sjt_variant, mq_mode, verify_metric, online_paste, show_summary,
-                want_tchart, want_comments, want_integ, tuple(integ_points),
+                want_tchart, want_comments, want_integ, tuple(integ_points), tuple(score_tools),
                 tuple(client_heads), email_head, client_text, dc_name, repr(fw_meta),
                 {k: tuple(v) for k, v in sorted(tool_comps.items())}))
 
@@ -602,7 +616,7 @@ if st.button("Build scoresheet", type="primary", disabled=bool(blockers)):
             integration_args = dict(
                 points=integ_points, project=_safe_name(dc_name, "").replace("_", " "),
                 client_headings=client_heads, email_heading=email_head, settings=_set,
-                client_text=client_text)
+                client_text=client_text, score_tools=score_tools)
         with st.spinner("Building your workbooks. If others are building too, yours is next in line."):
             result, n_tabs, integration = build_files(cfg_sig, dict(
                 framework=framework, selected_tools=selected, sjt_variant=sjt_variant,

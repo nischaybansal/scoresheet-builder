@@ -65,7 +65,7 @@ def read_headings(source):
     return first
 
 
-def _fields(layout, points):
+def _fields(layout, points, score_tools=None):
     """Every value the macro reads:
     (included, sheet, address, mode, kind, required, block, label, group heading, heading)"""
     di, out = "Detailed Integration", []
@@ -84,6 +84,8 @@ def _fields(layout, points):
     if "tools" in points:
         from generator import TOOLS
         for k, t in enumerate(layout["tool_cols"]):
+            if score_tools is not None and t not in score_tools:
+                continue
             col = layout["cols"][layout["tool_off"] + k]
             for comp, gs, ge in groups:
                 if comp not in layout["tool_comps"][t]:
@@ -132,13 +134,15 @@ def _anchors(layout, fields):
 
 
 def build_integration_workbook(layout, points, project="", client_headings=None,
-                               email_heading=None, settings=None, client_text=False):
+                               email_heading=None, settings=None, client_text=False,
+                               score_tools=None):
     """points: keys from DATA_POINTS / FEEDBACK_POINTS. client_headings: the client's own
     columns, in order; email_heading says which of them identifies the participant.
-    client_text: whether T Chart or assessor comment columns stay in the client copy.
+    score_tools: which tools the "tools" data point covers, each as one score per competency;
+    None means all of them. client_text: whether T Chart or assessor comment columns stay in the client copy.
     settings: [(label, value)] shown on the dashboard. Returns the .xlsm as bytes."""
     points = set(points)
-    fields = _fields(layout, points)
+    fields = _fields(layout, points, score_tools)
     if not any(f[0] for f in fields):
         raise ValueError("Choose at least one data point for the integration sheet.")
     client = list(client_headings or [])
@@ -231,6 +235,9 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     names = dict(DATA_POINTS + FEEDBACK_POINTS)
     chosen = [names[k] for k, _ in DATA_POINTS + FEEDBACK_POINTS if k in points]
     rows = [("Data points", ", ".join(chosen)),
+            *([("Tool-wise scores", ", ".join(t for t in layout["tool_cols"]
+                                              if score_tools is None or t in score_tools))]
+              if "tools" in points else []),
             ("Client columns", ", ".join(client) if client else "None"),
             ("Matched by", email_heading if client else "Not needed")] + list(settings or [])
     if points & {"tchart", "comments"}:
