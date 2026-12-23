@@ -8,6 +8,7 @@ project is written here as data on a very hidden Config sheet, from the layout t
 generator.build_with_layout returns.
 """
 import io
+import re
 import zipfile
 from pathlib import Path
 
@@ -16,9 +17,13 @@ import xlsxwriter
 
 VBA_BIN = Path(__file__).parent / "macro" / "vbaProject.bin"
 FONT = "Montserrat"
-GREEN, SOFT, LEAF = "#C6E0B4", "#E2EFDA", "#70AD47"     # headings, sub-headings, rules
-INK, PALE = "#16233B", "#F5F9F2"
-BLUE = {"colors": ["#3F7FC4", "#1F4E8C"], "type": "linear", "angle": 90}      # buttons
+NAVY, SOFT, INK, PALE = "#1F3864", "#D9E1F2", "#16233B", "#F3F5F8"
+
+
+def _blue(angle):
+    return {"colors": ["#2F5C9E", "#14264A"], "type": "linear", "angle": angle}
+
+
 # dashboard buttons in the order they are drawn, and the macro each one runs
 BUTTONS = ["SelectFolder", "CheckFiles", "BuildIntegration", "ExportForClient"]
 
@@ -154,7 +159,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     def fmt(**kw):
         return wb.add_format({"font_name": FONT, "font_size": 9, "valign": "vcenter", **kw})
     edge = {"border": 1, "border_color": "#BFBFBF"}
-    head = fmt(bold=True, font_color=INK, bg_color=GREEN, align="center", text_wrap=True, **edge)
+    head = fmt(bold=True, font_color="#FFFFFF", bg_color=NAVY, align="center", text_wrap=True, **edge)
     sub = fmt(bold=True, bg_color=SOFT, align="center", text_wrap=True, **edge)
     plain = fmt()
 
@@ -168,17 +173,17 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     dash.hide_row_col_headers()
     dash.set_column("A:A", 4, plain)
     dash.set_column("B:F", 24, plain)
-    dash.set_column("G:G", 4, plain)
+    dash.set_column("G:G", 1, plain)
     dash.set_column("H:XFD", None, None, {"hidden": True})
-    band = fmt(bg_color=GREEN)
+    band = fmt(bg_color=NAVY)
     for r, h in ((0, 16), (1, 34), (2, 24), (3, 16)):
         dash.set_row(r, h)
         for c in range(7):
             dash.write_blank(r, c, None, band)
     dash.write_string("B2", project or "Integration",
-                      fmt(bold=True, font_size=20, font_color=INK, bg_color=GREEN))
+                      fmt(bold=True, font_size=20, font_color="#FFFFFF", bg_color=NAVY))
     dash.write_string("B3", "Participant integration" if project else "One row per participant",
-                      fmt(font_size=11, font_color="#3F5338", bg_color=GREEN))
+                      fmt(font_size=11, font_color="#C3CFE2", bg_color=NAVY))
     dash.set_row(4, 34)
     dash.write("B5", "Scoresheets folder", fmt(bold=True, bottom=1, bottom_color="#C9D2E0"))
     dash.merge_range("C5:F5", "", fmt(font_color="#0E7C86", bottom=1, bottom_color="#C9D2E0"))
@@ -190,7 +195,18 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
             "width": 170, "height": 42, "x_offset": 1, "y_offset": 4, "object_position": 3,
             "font": {"name": FONT, "size": 9, "bold": True, "color": "#FFFFFF"},
             "align": {"vertical": "middle", "horizontal": "center"},
-            "gradient": BLUE, "line": {"none": True}})
+            "gradient": _blue(90), "line": {"none": True}})
+    # The banner's gradient is a shape across A1:G4 with the same words on top. It is kept
+    # a pixel short: H onwards is hidden, so an exact fit would run on to the sheet's last column.
+    # Drawn after the buttons, because _wire_buttons works through the shapes in order.
+    look = {"object_position": 1, "line": {"none": True}}
+    clear = {**look, "fill": {"none": True}, "width": 800, "align": {"vertical": "middle"}}
+    dash.insert_textbox(0, 0, "", {**look, "width": 909, "height": 119, "gradient": _blue(0)})
+    dash.insert_textbox(1, 1, project or "Integration", {
+        **clear, "height": 45,
+        "font": {"name": FONT, "size": 20, "bold": True, "color": "#FFFFFF"}})
+    dash.insert_textbox(2, 1, "Participant integration" if project else "One row per participant", {
+        **clear, "height": 32, "font": {"name": FONT, "size": 11, "color": "#C3CFE2"}})
     dash.set_row(8, 16)
     dash.set_row(10, 22)
     dash.set_row(11, 48)
@@ -206,7 +222,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     dash.merge_range("B14:F14", "", fmt(text_wrap=True, font_size=10, font_color="#16233B"))
     dash.set_row(15, 24)
     dash.merge_range("B16:F16", "Configuration",
-                     fmt(bold=True, font_size=12, bottom=2, bottom_color=LEAF))
+                     fmt(bold=True, font_size=12, bottom=2, bottom_color=NAVY))
     names = dict(DATA_POINTS + FEEDBACK_POINTS)
     chosen = [names[k] for k, _ in DATA_POINTS + FEEDBACK_POINTS if k in points]
     rows = [("Data points", ", ".join(chosen)),
@@ -221,7 +237,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
         dash.set_row(16 + i, 14 * max(1, -(-len(str(v)) // 85)) + 9)
     dash.set_first_sheet()
     dash.protect()
-    for ws, tone in ((dash, LEAF), (people, GREEN), (out, LEAF), (log, GREEN)):
+    for ws, tone in ((dash, NAVY), (people, "#7C93BC"), (out, "#2F5C9E"), (log, "#7C93BC")):
         ws.set_tab_color(tone)
 
     # ---- Participant Details ----
@@ -305,8 +321,10 @@ def _wire_buttons(data):
         for item in src.infolist():
             body = src.read(item)
             if item.filename == "xl/drawings/drawing1.xml":
-                if body.count(b'<xdr:sp macro=""') != len(BUTTONS):
+                if body.count(b'<xdr:sp macro=""') != len(BUTTONS) + 3:      # + the banner
                     raise RuntimeError("The dashboard buttons were not drawn as expected.")
+                if any(int(c) > 7 for c in re.findall(rb"<xdr:col>(\d+)<", body)):
+                    raise RuntimeError("A dashboard shape runs past the visible columns.")
                 for name in BUTTONS:
                     body = body.replace(b'<xdr:sp macro=""',
                                         f'<xdr:sp macro="[0]!{name}"'.encode(), 1)

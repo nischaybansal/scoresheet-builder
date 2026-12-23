@@ -110,11 +110,18 @@ Public Sub BuildIntegration()
 End Sub
 
 Public Sub ExportForClient()
-    Dim target As Variant, withText As Boolean, ans As Long
+    Dim target As Variant, withText As Boolean, ans As Long, gaps As Long
     LoadConfig
     If LastOutRow() < OUT_FIRST Then
         MsgBox "Build the integration sheet first.", vbExclamation, "Export for client"
         Exit Sub
+    End If
+    ' the amber marks are taken off the client copy, so say so before a gap goes out unseen
+    gaps = CLng(Val(CStr(ThisWorkbook.Worksheets(SH_DASH).Range("D" & ROW_COUNTS).Value)))
+    If gaps > 0 Then
+        If MsgBox(Plural(gaps, "participant") & " to fix (see File Check). In the " & _
+                  "client copy, missing values are blank cells. Export anyway?", _
+                  vbYesNo + vbExclamation + vbDefaultButton2, "Export for client") <> vbYes Then Exit Sub
     End If
     If HasTextColumns() Then
         ans = MsgBox("Include the assessors' written comments in the client copy?", _
@@ -478,9 +485,8 @@ Private Sub WriteOutput()
         End If
     Next i
     If r > OUT_FIRST Then
+        DrawGrid ws.Range(ws.Cells(OUT_FIRST, 1), ws.Cells(r - 1, nCols))
         With ws.Range(ws.Cells(OUT_FIRST, 1), ws.Cells(r - 1, nCols))
-            .Borders.LineStyle = xlContinuous
-            .Borders.Color = RGB(191, 191, 191)
             .Font.Name = "Montserrat"
             .Font.Size = 9
             .VerticalAlignment = xlTop
@@ -591,9 +597,20 @@ Private Sub LogRow(ws As Object, r As Long, f As String, nm As String, em As Str
         .Font.Size = 9
         .WrapText = True
         .VerticalAlignment = xlTop
-        .Borders.LineStyle = xlContinuous
-        .Borders.Color = RGB(191, 191, 191)
     End With
+    DrawGrid ws.Range(ws.Cells(r, 1), ws.Cells(r, 6))
+End Sub
+
+' Light grey lines round every cell. A single row or column has no inside lines to set.
+Private Sub DrawGrid(rng As Object)
+    Dim edge As Variant
+    On Error Resume Next
+    For Each edge In Array(7, 8, 9, 10, 11, 12)
+        rng.Borders(edge).LineStyle = xlContinuous
+        rng.Borders(edge).Weight = xlThin
+        rng.Borders(edge).Color = RGB(191, 191, 191)
+    Next edge
+    On Error GoTo 0
 End Sub
 
 Private Function StatusText(s As Long) As String
@@ -686,6 +703,9 @@ Public Function ExportTo(target As String, withText As Boolean) As Boolean
             If fldCol(k) > 0 And fldKind(k) = "text" Then ws.Columns(fldCol(k)).Delete
         Next k
     End If
+    On Error Resume Next
+    ActiveWindow.DisplayGridlines = False
+    On Error GoTo Failed
     Application.DisplayAlerts = False
     wb.SaveAs target, 51
     wb.Close False
