@@ -9,6 +9,7 @@ Private Const SH_DASH As String = "Dashboard"
 Private Const SH_PEOPLE As String = "Participant Details"
 Private Const SH_OUT As String = "Integration"
 Private Const SH_LOG As String = "File Check"
+Private Const SH_SUM As String = "Summary"
 Private Const SH_CFG As String = "Config"
 Private Const SH_DI As String = "Detailed Integration"
 
@@ -17,6 +18,17 @@ Private Const CELL_MSG As String = "B14"
 Private Const ROW_COUNTS As Long = 12
 Private Const OUT_FIRST As Long = 3
 Private Const CFG_FIRST As Long = 3
+
+' Summary page: the group table and the competency table start on these rows
+Private Const SUM_GROUPS As Long = 11
+Private Const SUM_COMPS As Long = 18
+Private Const COMP_BLOCK As String = "Competency rating"
+' how many standard deviations from the group's average mark the top and bottom groups
+Private Const SD_CUT As Double = 1
+Private Const G_TOP As Long = 1
+Private Const G_MID As Long = 2
+Private Const G_LOW As Long = 3
+Private Const G_NONE As Long = 4
 
 Private Const ST_READY As Long = 0
 Private Const ST_FIX As Long = 1
@@ -57,6 +69,15 @@ Private recStatus() As Long
 Private recNote() As String
 Private recClient() As Long
 Private recVals() As Variant
+Private recScore() As Double
+Private recGroup() As Long
+
+' --- the group's own spread ---
+Private nScored As Long
+Private sumMean As Double
+Private sumSd As Double
+Private sumMin As Double
+Private sumMax As Double
 
 ' --- client list ---
 Private nPpl As Long
@@ -110,7 +131,7 @@ Public Sub BuildIntegration()
 End Sub
 
 Public Sub ExportForClient()
-    Dim target As Variant, withText As Boolean, ans As Long, gaps As Long
+    Dim target As Variant, withText As Boolean, gaps As Long
     LoadConfig
     If LastOutRow() < OUT_FIRST Then
         MsgBox "Build the integration sheet first.", vbExclamation, "Export for client"
@@ -123,12 +144,7 @@ Public Sub ExportForClient()
                   "client copy, missing values are blank cells. Export anyway?", _
                   vbYesNo + vbExclamation + vbDefaultButton2, "Export for client") <> vbYes Then Exit Sub
     End If
-    If HasTextColumns() Then
-        ans = MsgBox("Include the assessors' written comments in the client copy?", _
-                     vbYesNoCancel + vbQuestion + vbDefaultButton2, "Export for client")
-        If ans = vbCancel Then Exit Sub
-        withText = (ans = vbYes)
-    End If
+    withText = (CfgValue("client_text") = "yes")
     target = Application.GetSaveAsFilename(CfgValue("export_name") & ".xlsx", _
                                            "Excel workbook (*.xlsx), *.xlsx", , "Save the client copy")
     If VarType(target) = vbBoolean Then Exit Sub
@@ -185,6 +201,8 @@ Public Function RunIntegration(folderPath As String, doBuild As Boolean) As Bool
     ReDim recNote(1 To nRec)
     ReDim recClient(1 To nRec)
     ReDim recVals(1 To nRec)
+    ReDim recScore(1 To nRec)
+    ReDim recGroup(1 To nRec)
     For i = 1 To nFiles
         Application.StatusBar = "Reading scoresheet " & i & " of " & nFiles
         ReadOne i, files(i)
@@ -192,8 +210,12 @@ Public Function RunIntegration(folderPath As String, doBuild As Boolean) As Bool
 
     FindDuplicates
     MatchClients
+    GroupParticipants
     WriteLog folderPath
-    If doBuild Then WriteOutput
+    If doBuild Then
+        WriteOutput
+        WriteSummary
+    End If
     WriteCounts doBuild
     RunIntegration = True
     GoTo Finish
@@ -552,6 +574,132 @@ Private Sub PutValue(c As Object, v As Variant)
     End If
 End Sub
 
+' Overall score = the plain average of a participant's competency ratings. The group's own
+' average and standard deviation then split it in three. Anyone with a rating missing is
+' left out of that sum, because their average would not be comparable.
+Private Sub GroupParticipants()
+    Dim i As Long, k As Long, n As Long, gap As Boolean, total As Double, vals As Variant
+    Dim sq As Double
+    nScored = 0
+    sumMean = 0
+    sumSd = 0
+    For i = 1 To nRec
+        recGroup(i) = 0
+        If recStatus(i) <= ST_FIX Then
+            vals = recVals(i)
+            n = 0
+            total = 0
+            gap = False
+            For k = 1 To nFld
+                If fldBlock(k) = COMP_BLOCK Then
+                    If IsEmpty(vals(k)) Then
+                        gap = True
+                    Else
+                        total = total + vals(k)
+                        n = n + 1
+                    End If
+                End If
+            Next k
+            If gap Or n = 0 Then
+                recGroup(i) = G_NONE
+            Else
+                recGroup(i) = G_MID
+                recScore(i) = total / n
+                If nScored = 0 Or recScore(i) < sumMin Then sumMin = recScore(i)
+                If nScored = 0 Or recScore(i) > sumMax Then sumMax = recScore(i)
+                nScored = nScored + 1
+                sumMean = sumMean + recScore(i)
+            End If
+        End If
+    Next i
+    If nScored = 0 Then Exit Sub
+    sumMean = sumMean / nScored
+    For i = 1 To nRec
+        If recGroup(i) = G_MID Then sq = sq + (recScore(i) - sumMean) ^ 2
+    Next i
+    sumSd = Sqr(sq / nScored)
+    If Not CanSplit() Then Exit Sub
+    For i = 1 To nRec
+        If recGroup(i) = G_MID Then
+            If recScore(i) >= sumMean + SD_CUT * sumSd - 0.000001 Then
+                recGroup(i) = G_TOP
+            ElseIf recScore(i) <= sumMean - SD_CUT * sumSd + 0.000001 Then
+                recGroup(i) = G_LOW
+            End If
+        End If
+    Next i
+End Sub
+
+' With fewer than three people, or identical scores, there is no spread to split on.
+Private Function CanSplit() As Boolean
+    CanSplit = (nScored >= 3 And sumSd > 0.0001)
+End Function
+
+Private Function GroupName(g As Long) As String
+    If g >= G_TOP And g <= G_NONE Then
+        GroupName = CStr(ThisWorkbook.Worksheets(SH_SUM).Range("B" & (SUM_GROUPS + g - 1)).Value)
+    End If
+End Function
+
+Private Sub WriteSummary()
+    Dim ws As Object, i As Long, k As Long, g As Long, r As Long, n(1 To 4) As Long
+    Dim total As Double, cnt As Long, everyone As Long, vals As Variant
+    Set ws = ThisWorkbook.Worksheets(SH_SUM)
+    For i = 1 To nRec
+        If recGroup(i) > 0 Then
+            n(recGroup(i)) = n(recGroup(i)) + 1
+            everyone = everyone + 1
+        End If
+    Next i
+    ws.Range("B7").Value = everyone
+    If nScored > 0 Then
+        ws.Range("F7").Value = Format(sumMean, "0.0") & "   (" & Format(sumMin, "0.0") & _
+                               " to " & Format(sumMax, "0.0") & ")"
+    Else
+        ws.Range("F7").Value = ""
+    End If
+    For g = G_TOP To G_NONE
+        r = SUM_GROUPS + g - 1
+        ws.Range("D" & r).Value = n(g)
+        If everyone > 0 Then ws.Range("E" & r).Value = n(g) / everyone
+        ws.Range("F" & r).Value = ws.Range("E" & r).Value
+    Next g
+    If CanSplit() Then
+        ws.Range("C" & (SUM_GROUPS)).Value = Format(sumMean + SD_CUT * sumSd, "0.00") & " and above"
+        ws.Range("C" & (SUM_GROUPS + 1)).Value = "Between the two"
+        ws.Range("C" & (SUM_GROUPS + 2)).Value = Format(sumMean - SD_CUT * sumSd, "0.00") & " and below"
+    Else
+        ws.Range("C" & (SUM_GROUPS)).Value = "-"
+        ws.Range("C" & (SUM_GROUPS + 1)).Value = "All scores"
+        ws.Range("C" & (SUM_GROUPS + 2)).Value = "-"
+    End If
+    ws.Rows(SUM_GROUPS + 3).Hidden = (n(G_NONE) = 0)
+
+    r = SUM_COMPS
+    For k = 1 To nFld
+        If fldBlock(k) = COMP_BLOCK Then
+            total = 0
+            cnt = 0
+            For i = 1 To nRec
+                If recGroup(i) > 0 Then
+                    vals = recVals(i)
+                    If Not IsEmpty(vals(k)) Then
+                        total = total + vals(k)
+                        cnt = cnt + 1
+                    End If
+                End If
+            Next i
+            If cnt > 0 Then
+                ws.Range("C" & r).Value = Int(total / cnt * 10 + 0.5) / 10
+            Else
+                ws.Range("C" & r).Value = ""
+            End If
+            ws.Range("F" & r).Value = ws.Range("C" & r).Value
+            r = r + 1
+        End If
+    Next k
+End Sub
+
 Private Sub WriteLog(folderPath As String)
     Dim ws As Object, r As Long, pass As Long, i As Long, j As Long, last As Long
     Dim label As String, colour As Long, order As Variant
@@ -566,7 +714,7 @@ Private Sub WriteLog(folderPath As String)
                 label = StatusText(recStatus(i))
                 colour = StatusColour(recStatus(i))
                 LogRow ws, r, ShortPath(recPath(i), folderPath), recName(i), recEmail(i), _
-                       recAssessor(i), label, recNote(i), colour
+                       recAssessor(i), label, recNote(i), colour, i
                 r = r + 1
             End If
         Next i
@@ -574,7 +722,7 @@ Private Sub WriteLog(folderPath As String)
             For j = 1 To nPpl
                 If Not pplSeen(j) Then
                     LogRow ws, r, "", PersonName(j), pplEmail(j), "", "No scoresheet yet", _
-                           "In Participant Details, but no scoresheet has this email.", RGB(217, 225, 242)
+                           "In Participant Details, but no scoresheet has this email.", RGB(217, 225, 242), 0
                     r = r + 1
                 End If
             Next j
@@ -584,7 +732,7 @@ Private Sub WriteLog(folderPath As String)
 End Sub
 
 Private Sub LogRow(ws As Object, r As Long, f As String, nm As String, em As String, _
-                   asr As String, st As String, note As String, colour As Long)
+                   asr As String, st As String, note As String, colour As Long, i As Long)
     PutValue ws.Cells(r, 1), f
     PutValue ws.Cells(r, 2), nm
     PutValue ws.Cells(r, 3), em
@@ -592,13 +740,21 @@ Private Sub LogRow(ws As Object, r As Long, f As String, nm As String, em As Str
     PutValue ws.Cells(r, 5), st
     PutValue ws.Cells(r, 6), note
     ws.Cells(r, 5).Interior.Color = colour
-    With ws.Range(ws.Cells(r, 1), ws.Cells(r, 6))
+    If i > 0 Then
+        If recGroup(i) > 0 Then PutValue ws.Cells(r, 8), GroupName(recGroup(i))
+        If recGroup(i) > 0 And recGroup(i) < G_NONE Then
+            ws.Cells(r, 7).NumberFormat = "0.00"
+            ws.Cells(r, 7).Value = recScore(i)
+            ws.Cells(r, 7).HorizontalAlignment = xlCenter
+        End If
+    End If
+    With ws.Range(ws.Cells(r, 1), ws.Cells(r, 8))
         .Font.Name = "Montserrat"
         .Font.Size = 9
         .WrapText = True
         .VerticalAlignment = xlTop
     End With
-    DrawGrid ws.Range(ws.Cells(r, 1), ws.Cells(r, 6))
+    DrawGrid ws.Range(ws.Cells(r, 1), ws.Cells(r, 8))
 End Sub
 
 ' Light grey lines round every cell. A single row or column has no inside lines to set.
@@ -657,6 +813,9 @@ Private Sub WriteCounts(doBuild As Boolean)
     If waiting > 0 Then msg = msg & " " & Plural(waiting, "participant") & " without a scoresheet."
     If cfgHasClient And nPpl = 0 Then msg = msg & " Participant Details is empty, so client columns are blank."
     If pplNoEmail > 0 Then msg = msg & " " & Plural(pplNoEmail, "row") & " in Participant Details without an email."
+    If doBuild And nScored < 10 Then
+        msg = msg & " Only " & Plural(nScored, "complete score") & ", so treat the Summary groups as rough."
+    End If
     If n(1) + n(2) + waiting > 0 Then msg = msg & " See the File Check tab."
     lastMessage = msg
     SetDash CELL_MSG, Format(Now, "dd mmm yyyy hh:nn") & "  -  " & msg
@@ -692,9 +851,9 @@ Public Function ExportTo(target As String, withText As Boolean) As Boolean
     On Error GoTo Failed
     Application.ScreenUpdating = False
     last = LastOutRow()
-    ThisWorkbook.Worksheets(SH_OUT).Copy
+    ThisWorkbook.Worksheets(Array(SH_SUM, SH_OUT)).Copy
     Set wb = ActiveWorkbook
-    Set ws = wb.Worksheets(1)
+    Set ws = wb.Worksheets(SH_OUT)
     If last >= OUT_FIRST Then
         ws.Range(ws.Cells(OUT_FIRST, 1), ws.Cells(last, OutCols())).Interior.Pattern = xlNone
     End If
@@ -704,6 +863,9 @@ Public Function ExportTo(target As String, withText As Boolean) As Boolean
         Next k
     End If
     On Error Resume Next
+    ws.Select
+    ActiveWindow.DisplayGridlines = False
+    wb.Worksheets(SH_SUM).Select
     ActiveWindow.DisplayGridlines = False
     On Error GoTo Failed
     Application.DisplayAlerts = False
@@ -720,14 +882,6 @@ CloseCopy:
 Finish:
     Application.DisplayAlerts = True
     Application.ScreenUpdating = True
-End Function
-
-Private Function HasTextColumns() As Boolean
-    Dim k As Long
-    HasTextColumns = False
-    For k = 1 To nFld
-        If fldCol(k) > 0 And fldKind(k) = "text" Then HasTextColumns = True
-    Next k
 End Function
 
 Private Function OutCols() As Long

@@ -8,7 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 MODULE = "IntegrationTool"
-N_SHEETS = 5                 # must equal the number of sheets integration.py creates
+N_SHEETS = 6                 # must equal the number of sheets integration.py creates
 
 DOC = ('Attribute VB_Name = "{name}"\r\nAttribute VB_Base = "0{{{guid}}}"\r\n'
        'Attribute VB_GlobalNameSpace = False\r\nAttribute VB_Creatable = False\r\n'

@@ -33,6 +33,10 @@ DATA_POINTS = [("competency", "Competency ratings"), ("behaviour", "Behaviour ra
 FEEDBACK_POINTS = [("tchart", "T Chart"), ("comments", "Assessor comments")]
 
 
+# the three groups on the client's summary page, top to bottom
+GROUPS = ["Strong Potential", "Nurture for Today and Tomorrow", "Nurture for Today"]
+
+
 def read_headings(source):
     """The heading row of a client file: the first row with two or more filled cells (a lone
     title above it is skipped), or the first filled row if there is only one column."""
@@ -128,9 +132,10 @@ def _anchors(layout, fields):
 
 
 def build_integration_workbook(layout, points, project="", client_headings=None,
-                               email_heading=None, settings=None):
+                               email_heading=None, settings=None, client_text=False):
     """points: keys from DATA_POINTS / FEEDBACK_POINTS. client_headings: the client's own
     columns, in order; email_heading says which of them identifies the participant.
+    client_text: whether T Chart or assessor comment columns stay in the client copy.
     settings: [(label, value)] shown on the dashboard. Returns the .xlsm as bytes."""
     points = set(points)
     fields = _fields(layout, points)
@@ -163,9 +168,9 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     sub = fmt(bold=True, bg_color=SOFT, align="center", text_wrap=True, **edge)
     plain = fmt()
 
-    dash, people, out, log, cfg = (wb.add_worksheet(n) for n in (
-        "Dashboard", "Participant Details", "Integration", "File Check", "Config"))
-    for i, ws in enumerate((dash, people, out, log, cfg), 1):
+    dash, people, summ, out, log, cfg = (wb.add_worksheet(n) for n in (
+        "Dashboard", "Participant Details", "Summary", "Integration", "File Check", "Config"))
+    for i, ws in enumerate((dash, people, summ, out, log, cfg), 1):
         ws.set_vba_name(f"Sheet{i}")
         ws.hide_gridlines(2)
 
@@ -228,6 +233,8 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     rows = [("Data points", ", ".join(chosen)),
             ("Client columns", ", ".join(client) if client else "None"),
             ("Matched by", email_heading if client else "Not needed")] + list(settings or [])
+    if points & {"tchart", "comments"}:
+        rows.append(("Written feedback in client copy", "Yes" if client_text else "No"))
     rule = {"bottom": 1, "bottom_color": "#DDE3EC"}
     for i, (k, v) in enumerate(rows):
         value = fmt(text_wrap=True, **rule)
@@ -237,7 +244,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
         dash.set_row(16 + i, 14 * max(1, -(-len(str(v)) // 85)) + 9)
     dash.set_first_sheet()
     dash.protect()
-    for ws, tone in ((dash, NAVY), (people, "#7C93BC"), (out, "#2F5C9E"), (log, "#7C93BC")):
+    for ws, tone in ((dash, NAVY), (people, "#7C93BC"), (summ, "#2F5C9E"), (out, "#2F5C9E"), (log, "#7C93BC")):
         ws.set_tab_color(tone)
 
     # ---- Participant Details ----
@@ -247,6 +254,8 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
         people.set_column(0, len(client) - 1, 24, fmt(num_format="@"))
     else:
         people.hide()
+
+    _summary_page(summ, fmt, project, layout)
 
     # ---- Integration: two heading rows, data from row 3 ----
     n_id = len(ids)
@@ -281,7 +290,8 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
 
     # ---- File Check ----
     for c, (h, w) in enumerate((("File", 44), ("Participant", 26), ("Email", 34),
-                                ("Assessor", 24), ("Status", 20), ("What to fix", 80))):
+                                ("Assessor", 24), ("Status", 20), ("What to fix", 80),
+                                ("Overall score", 15), ("Summary group", 34))):
         log.write(0, c, h, head)
         log.set_column(c, c, w, plain)
 
@@ -293,6 +303,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
             ("email_heading", email_heading or "Email"),
             ("has_client", "yes" if client else "no"), ("n_id", str(n_id)),
             ("n_fields", str(len(fields))), ("n_anchors", str(len(anchors))),
+            ("client_text", "yes" if client_text else "no"),
             ("export_name", (project + " Integration").strip())]
     for i, (k, v) in enumerate(keys):
         cfg.write_string(2 + i, 0, k)
@@ -311,6 +322,90 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     dash.activate()
     wb.close()
     return _wire_buttons(buf.getvalue())
+
+
+def _summary_page(ws, fmt, project, layout):
+    """The client's first page: counts, the three groups and competency averages. The labels
+    are laid out here; the macro fills in the numbers (its SUM_ constants match these rows)."""
+    comps = [c for c, _, _ in layout["groups"]]
+    plain = fmt()
+    ws.hide_row_col_headers()
+    for col, w in (("A:A", 3), ("B:B", 36), ("C:C", 24), ("D:D", 14), ("E:E", 12),
+                   ("F:F", 50), ("G:G", 3)):
+        ws.set_column(col, w, plain)
+    for r, h in ((0, 16), (1, 34), (2, 24), (3, 16), (4, 20), (5, 24), (6, 46), (7, 22)):
+        ws.set_row(r, h)
+    band = fmt(bg_color=NAVY)
+    for r in range(4):
+        for c in range(7):
+            ws.write_blank(r, c, None, band)
+    ws.write_string("B2", project or "Development centre",
+                    fmt(bold=True, font_size=20, font_color="#FFFFFF", bg_color=NAVY))
+    ws.write_string("B3", "Development centre summary" if project else "Summary",
+                    fmt(font_size=11, font_color="#C3CFE2", bg_color=NAVY))
+
+    lab = fmt(font_color="#5B6880", bg_color=PALE, indent=1, top=5, top_color=NAVY)
+    big = fmt(bold=True, font_size=22, font_color=INK, bg_color=PALE, indent=1, align="left")
+    ws.write_string("B6", "Participants", lab)
+    ws.write_blank("B7", None, big)
+    ws.write_string("C6", "Competencies", lab)
+    ws.write_number("C7", len(comps), big)
+    ws.merge_range("D6:E6", "Exercises and tools", lab)
+    ws.merge_range("D7:E7", len(layout["tool_cols"]), big)
+    ws.write_string("F6", "Average score and range", lab)
+    ws.write_blank("F7", None, big)
+
+    title = fmt(bold=True, font_size=12, font_color=INK)
+    rule = {"bottom": 1, "bottom_color": "#DDE3EC"}
+    left = fmt(font_color="#5B6880", bottom=2, bottom_color=NAVY)
+    mid = fmt(font_color="#5B6880", bottom=2, bottom_color=NAVY, align="center")
+    name, centre = fmt(bold=True, **rule), fmt(align="center", **rule)
+    pct, dec1 = fmt(align="center", num_format="0%", **rule), fmt(align="center", num_format="0.0", **rule)
+    bar = fmt(font_color="#FFFFFF", **rule)
+
+    def bars(row, colour, top):
+        ws.conditional_format(row, 5, row, 5, {
+            "type": "data_bar", "bar_solid": True, "bar_only": True, "bar_color": colour,
+            "bar_border_color": colour, "min_type": "num", "min_value": 0,
+            "max_type": "num", "max_value": top, "data_bar_2010": True})
+
+    ws.write_string("B9", "Overall distribution", title)
+    ws.set_row(8, 24)
+    for c, (h, f) in enumerate((("Group", left), ("Overall score", mid), ("Participants", mid),
+                                ("Share", mid), ("", left)), 1):
+        ws.write_string(9, c, h, f)
+    ws.set_row(9, 20)
+    for i, (g, colour) in enumerate(zip(GROUPS + ["Incomplete"],
+                                        ("#1F3864", "#5B83BF", "#B9CBE6", "#D9D9D9"))):
+        r = 10 + i
+        ws.set_row(r, 26, None, {"hidden": i == 3})
+        ws.write_string(r, 1, g, name)
+        ws.write_string(r, 2, "Ratings missing" if i == 3 else "", centre)
+        ws.write_blank(r, 3, None, centre)
+        ws.write_blank(r, 4, None, pct)
+        ws.write_blank(r, 5, None, bar)
+        bars(r, colour, 1)
+    ws.write_string("B15", "Groups are relative to these participants: one standard deviation above "
+                           "or below their average score.", fmt(italic=True, font_color="#5B6880"))
+    ws.set_row(14, 22)
+
+    ws.write_string("B16", "Average by competency", title)
+    ws.set_row(15, 34)
+    for c, (h, f) in enumerate((("Competency", left), ("Average (out of 5)", mid), ("", left),
+                                ("", left), ("", left)), 1):
+        ws.write_string(16, c, h, f)
+    ws.set_row(16, 20)
+    for i, comp in enumerate(comps):
+        r = 17 + i
+        ws.set_row(r, 26)
+        ws.write_string(r, 1, comp, fmt(bold=True, text_wrap=True, **rule))
+        ws.write_blank(r, 2, None, dec1)
+        ws.write_blank(r, 3, None, centre)
+        ws.write_blank(r, 4, None, centre)
+        ws.write_blank(r, 5, None, bar)
+        bars(r, "#1F3864", 5)
+    ws.set_landscape()
+    ws.fit_to_pages(1, 1)
 
 
 def _wire_buttons(data):

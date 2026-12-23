@@ -132,7 +132,7 @@ def start_fresh():
     ticks = [k for k in ss if k.startswith(("tool_", "fb_", "integ_pt_"))]
     for k in list(ss):
         del ss[k]
-    for k in ticks + ["integ_on", "integ_client"]:
+    for k in ticks + ["integ_on", "integ_client", "integ_client_text"]:
         ss[k] = False
     ss["fw_mode"], ss["dc_name"] = "Upload file", ""
 
@@ -494,11 +494,11 @@ want_comments = st.checkbox(
 # --------------------------------------------------------------------------- 4. integration
 _step("4", "Integration sheet",
       "Optional. A second workbook that collects every completed scoresheet into one row "
-      "per participant.")
+      "per participant, with a summary page and a clean copy for the client.")
 want_integ = st.checkbox("Add an integration sheet", key="integ_on")
 
 integ_points, client_heads, email_head, heads_error = [], [], None, None
-want_client = False
+want_client = client_text = False
 if want_integ:
     st.markdown('<div class="sb-sub">Data points</div>', unsafe_allow_html=True)
     _offer = list(integ.DATA_POINTS)
@@ -512,6 +512,11 @@ if want_integ:
     if "tools" in integ_points:
         st.caption("One score per tool per competency. Offline tools use the average of their "
                    "behaviour ratings, rounded to a whole number.")
+    if {"tchart", "comments"} & set(integ_points):
+        client_text = st.checkbox(
+            "Include the written feedback in the client copy", key="integ_client_text",
+            help="Your own integration sheet always has it. This decides whether Export for "
+                 "client keeps the T Chart or comment columns.")
     if not (want_tchart or want_comments):
         st.caption("To include written feedback, tick a feedback section in step 3.")
 
@@ -573,7 +578,7 @@ if framework or selected:                  # an untouched page has nothing to wa
 cfg_sig = repr((tuple(framework or ()), tuple(selected),
                 sjt_variant, mq_mode, verify_metric, online_paste, show_summary,
                 want_tchart, want_comments, want_integ, tuple(integ_points),
-                tuple(client_heads), email_head, dc_name, repr(fw_meta),
+                tuple(client_heads), email_head, client_text, dc_name, repr(fw_meta),
                 {k: tuple(v) for k, v in sorted(tool_comps.items())}))
 
 feedback_label = " + ".join(
@@ -596,7 +601,8 @@ if st.button("Build scoresheet", type="primary", disabled=bool(blockers)):
             _set.append(("Feedback section", feedback_label))
             integration_args = dict(
                 points=integ_points, project=_safe_name(dc_name, "").replace("_", " "),
-                client_headings=client_heads, email_heading=email_head, settings=_set)
+                client_headings=client_heads, email_heading=email_head, settings=_set,
+                client_text=client_text)
         with st.spinner("Building your workbooks. If others are building too, yours is next in line."):
             result, n_tabs, integration = build_files(cfg_sig, dict(
                 framework=framework, selected_tools=selected, sjt_variant=sjt_variant,
