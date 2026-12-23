@@ -16,8 +16,9 @@ import xlsxwriter
 
 VBA_BIN = Path(__file__).parent / "macro" / "vbaProject.bin"
 FONT = "Montserrat"
-NAVY, SOFT = "#1F3864", "#D9E1F2"
-DEEP, TEAL, PALE = "#14264A", "#0E7C86", "#F3F5F8"
+GREEN, SOFT, LEAF = "#C6E0B4", "#E2EFDA", "#70AD47"     # headings, sub-headings, rules
+INK, PALE = "#16233B", "#F5F9F2"
+BLUE = {"colors": ["#3F7FC4", "#1F4E8C"], "type": "linear", "angle": 90}      # buttons
 # dashboard buttons in the order they are drawn, and the macro each one runs
 BUTTONS = ["SelectFolder", "CheckFiles", "BuildIntegration", "ExportForClient"]
 
@@ -145,14 +146,15 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
 
     buf = io.BytesIO()
     wb = xlsxwriter.Workbook(buf, {"in_memory": True, "strings_to_formulas": False,
-                                   "strings_to_urls": False, "strings_to_numbers": False})
+                                   "strings_to_urls": False, "strings_to_numbers": False,
+                                   "default_format_properties": {"font_name": FONT, "font_size": 9}})
     wb.add_vba_project(str(VBA_BIN))
     wb.set_vba_name("ThisWorkbook")
 
     def fmt(**kw):
         return wb.add_format({"font_name": FONT, "font_size": 9, "valign": "vcenter", **kw})
     edge = {"border": 1, "border_color": "#BFBFBF"}
-    head = fmt(bold=True, font_color="#FFFFFF", bg_color=NAVY, align="center", text_wrap=True, **edge)
+    head = fmt(bold=True, font_color=INK, bg_color=GREEN, align="center", text_wrap=True, **edge)
     sub = fmt(bold=True, bg_color=SOFT, align="center", text_wrap=True, **edge)
     plain = fmt()
 
@@ -168,34 +170,33 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     dash.set_column("B:F", 24, plain)
     dash.set_column("G:G", 4, plain)
     dash.set_column("H:XFD", None, None, {"hidden": True})
-    band = fmt(bg_color=DEEP)
+    band = fmt(bg_color=GREEN)
     for r, h in ((0, 16), (1, 34), (2, 24), (3, 16)):
         dash.set_row(r, h)
         for c in range(7):
             dash.write_blank(r, c, None, band)
     dash.write_string("B2", project or "Integration",
-                      fmt(bold=True, font_size=20, font_color="#FFFFFF", bg_color=DEEP))
+                      fmt(bold=True, font_size=20, font_color=INK, bg_color=GREEN))
     dash.write_string("B3", "Participant integration" if project else "One row per participant",
-                      fmt(font_size=11, font_color="#C3CFE2", bg_color=DEEP))
+                      fmt(font_size=11, font_color="#3F5338", bg_color=GREEN))
     dash.set_row(4, 34)
     dash.write("B5", "Scoresheets folder", fmt(bold=True, bottom=1, bottom_color="#C9D2E0"))
     dash.merge_range("C5:F5", "", fmt(font_color="#0E7C86", bottom=1, bottom_color="#C9D2E0"))
     dash.set_row(6, 10)
     dash.set_row(7, 38)
-    for col, cap, fill in ((1, "1  Select folder", TEAL), (2, "2  Check files", TEAL),
-                           (3, "3  Build integration", TEAL),
-                           (4, "4  Export for client", DEEP)):
+    for col, cap in ((1, "1  Select folder"), (2, "2  Check files"),
+                     (3, "3  Build integration"), (4, "4  Export for client")):
         dash.insert_textbox(7, col, cap, {
             "width": 170, "height": 42, "x_offset": 1, "y_offset": 4, "object_position": 3,
             "font": {"name": FONT, "size": 9, "bold": True, "color": "#FFFFFF"},
             "align": {"vertical": "middle", "horizontal": "center"},
-            "fill": {"color": fill}, "line": {"none": True}})
+            "gradient": BLUE, "line": {"none": True}})
     dash.set_row(8, 16)
     dash.set_row(10, 22)
     dash.set_row(11, 48)
     for col, lab, tone in zip("BCDEF", ("Scoresheets found", "Ready", "Needs attention", "Not used",
                                         "No scoresheet yet"),
-                              (DEEP, "#3C9A5F", "#D9A02B", "#C94F4F", "#7C93BC")):
+                              ("#1F4E8C", "#3C9A5F", "#D9A02B", "#C94F4F", "#7C93BC")):
         dash.write(f"{col}11", lab, fmt(font_color="#5B6880", indent=1, bg_color=PALE,
                                         top=5, top_color=tone))
         dash.write(f"{col}12", "" if (client or col != "F") else "n/a",
@@ -205,7 +206,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
     dash.merge_range("B14:F14", "", fmt(text_wrap=True, font_size=10, font_color="#16233B"))
     dash.set_row(15, 24)
     dash.merge_range("B16:F16", "Configuration",
-                     fmt(bold=True, font_size=12, bottom=2, bottom_color=DEEP))
+                     fmt(bold=True, font_size=12, bottom=2, bottom_color=LEAF))
     names = dict(DATA_POINTS + FEEDBACK_POINTS)
     chosen = [names[k] for k, _ in DATA_POINTS + FEEDBACK_POINTS if k in points]
     rows = [("Data points", ", ".join(chosen)),
@@ -220,7 +221,7 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
         dash.set_row(16 + i, 14 * max(1, -(-len(str(v)) // 85)) + 9)
     dash.set_first_sheet()
     dash.protect()
-    for ws, tone in ((dash, DEEP), (people, "#7C93BC"), (out, TEAL), (log, "#D9A02B")):
+    for ws, tone in ((dash, LEAF), (people, GREEN), (out, LEAF), (log, GREEN)):
         ws.set_tab_color(tone)
 
     # ---- Participant Details ----
@@ -228,7 +229,6 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
         people.write_string(0, c, h, head)
     if client:
         people.set_column(0, len(client) - 1, 24, fmt(num_format="@"))
-        people.freeze_panes(1, 0)
     else:
         people.hide()
 
@@ -262,14 +262,12 @@ def build_integration_workbook(layout, points, project="", client_headings=None,
             out.set_column(c - 1, c - 1, 18 if f[4] == "rating" else 48, plain)
     out.set_row(0, 30)
     out.set_row(1, 100 if "behaviour" in points else 48)
-    out.freeze_panes(2, min(n_id, 2))
 
     # ---- File Check ----
     for c, (h, w) in enumerate((("File", 44), ("Participant", 26), ("Email", 34),
                                 ("Assessor", 24), ("Status", 20), ("What to fix", 80))):
         log.write(0, c, h, head)
         log.set_column(c, c, w, plain)
-    log.freeze_panes(1, 0)
 
     # ---- Config: read by the macro, row 3 onwards ----
     email_cell, name_cell = ("B2", "B3") if layout["email_first"] else ("B3", "B2")

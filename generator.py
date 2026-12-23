@@ -14,6 +14,7 @@ from itertools import groupby
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.formatting.rule import FormulaRule
+from openpyxl.utils.indexed_list import IndexedList
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -203,6 +204,15 @@ _thin=Side(style="thin",color="BFBFBF"); BD=Border(_thin,_thin,_thin,_thin)
 A_WRAP=Alignment(wrap_text=True,vertical="top"); A_CTR=Alignment(horizontal="center",vertical="center")
 A_WC=Alignment(wrap_text=True,vertical="center",horizontal="center")
 A_WV=Alignment(wrap_text=True,vertical="center")
+
+def _new_book():
+    """An empty workbook whose own default font is Montserrat 9, so cells nobody has styled,
+    and anything typed into them later, match the rest."""
+    wb=openpyxl.Workbook()
+    base=Font(name=ARIAL,size=9)
+    wb._fonts=IndexedList([base])
+    wb._named_styles["Normal"].font=base
+    return wb
 
 def _ref(sheet):
     return f"'{sheet}'" if " " in sheet else sheet
@@ -504,7 +514,6 @@ def _build_online(wb,name,dims,framework,mq_mode="5-point",online_paste=True,met
     widths=([18] if has_theme else [])+[20]+([12] if has_level else [])+[38,22] \
            +([10] if has_dir else [])+[17]*nrub+[10,9,12]
     for c,w in zip(cols,widths): ws.column_dimensions[c].width=w
-    ws.freeze_panes=f"A{ONLINE_FB}"
     # hidden statement-selection + descending-sort columns (feed the report)
     blocks=[(gs,ge,min(slots,ge-gs+1)) for comp,behs,gs,ge in geo]
     _sort_block(ws,len(cols)+5,blocks,rub_cols,score_col,name,
@@ -557,7 +566,6 @@ def _build_mq_standalone(wb, dims, online_paste=True):
                 mode="low-high", sten_col="D")
     for c, w in zip(cols, [26, 34, 34, 10, 10]):
         ws.column_dimensions[c].width = w
-    ws.freeze_panes = f"A{ONLINE_FB}"
     ws.protection.sheet = True
     return ws
 
@@ -601,7 +609,6 @@ def _build_bars(wb,name,framework,meta=None):
         r=ge+1
     widths=([18] if has_theme else [])+[18]+([12] if has_level else [])+[36,18,18,18,18,18,8,28]
     for c,w in zip(cols,widths): ws.column_dimensions[c].width=w
-    ws.freeze_panes=f"A{FB}"
     # hidden statement-selection + descending-sort columns (feed the report)
     blocks=[]; r=FB
     for comp,behs in _blocks(framework):
@@ -648,7 +655,6 @@ def _build_bei(wb,name,framework,meta=None):
         r=ge+1
     widths=([18] if has_theme else [])+[18]+([12] if has_level else [])+[36,26,26,26,8,28]
     for c,w in zip(cols,widths): ws.column_dimensions[c].width=w
-    ws.freeze_panes=f"A{FB}"
 
 
 # ---------- Onlines Data (assessor pastes the export here) ----------
@@ -678,7 +684,6 @@ def _build_consultant_paste(wb):
     for r in range(CP_GROUP_ROW,CP_FIRST_DATA_ROW+2):
         for c in range(1,13):
             ws.cell(r,c).fill=C_PASTE
-    ws.freeze_panes=f"A{CP_FIRST_DATA_ROW}"
     for c in ["A","B","C","D","E","F","G","H"]: ws.column_dimensions[c].width=16
     return ws
 
@@ -748,7 +753,6 @@ def _build_onlines_data(wb,sjt_variant=DEFAULT_SJT_VARIANT,selected_online=None,
         h=ws[f"{c1}1"]; h.value=gname; h.font=F_HDR; h.fill=C_HDR; h.alignment=A_WC
         for cc in range(gstart,gend+1):
             ws[f"{openpyxl.utils.get_column_letter(cc)}1"].border=BD
-    ws.freeze_panes=f"F{OD_FIRST_DATA_ROW}"
     # auto-pull every column from the Consultant Paste sheet by header name:
     # hidden helper row computes each column's MATCH once; data rows are cheap INDEX pulls
     cp_head=f"'{CONSULT_SHEET}'!$A${CP_HEADER_ROW}:${CP_LAST_COL}${CP_HEADER_ROW}"
@@ -989,7 +993,6 @@ def _build_comments(wb,framework,meta=None):
         cells[comp]=f"{text_c}{r}"
         di_row+=len(behs)
     for c,w in zip(cols,([20] if has_theme else [])+[30,12,100]): ws.column_dimensions[c].width=w
-    ws.freeze_panes="A4"
     return cells
 
 # ---------- Detailed Integration ----------
@@ -1141,7 +1144,6 @@ def _build_di(wb,selected,framework,tool_comps,mq_mode="5-point",online_paste=Tr
     widths=(([18] if has_theme else [])+[20]+([12] if has_level else [])
             +[44,15,16,14,44]+[10]*len(tool_cols))
     for c,w in zip(cols,widths): di.column_dimensions[c].width=w
-    di.freeze_panes=f"A{start}"
     # summary table (optional)
     if not show_summary:
         return layout
@@ -1238,7 +1240,6 @@ def _build_integration(wb,selected,framework,tool_comps,layout):
             col+=n
         r+=1
     ws.column_dimensions["A"].width=22
-    ws.freeze_panes="B3"
     return ws
 
 # ---------- public API ----------
@@ -1291,7 +1292,7 @@ def build_with_layout(framework, selected_tools, sjt_variant=DEFAULT_SJT_VARIANT
         if not any(c in tc[t] for c in all_comps):
             raise ValueError(f"'{t}' has no competencies mapped - untick the tool instead, "
                              f"or map at least one competency to it.")
-    wb=openpyxl.Workbook(); wb.remove(wb.active)
+    wb=_new_book(); wb.remove(wb.active)
     selected_online=[t for t in selected if TOOLS[t]["family"]=="online"]
     has_online=bool(selected_online)
     # Detailed Integration puts the email above the name only in this case
@@ -1349,7 +1350,7 @@ def build_template():
     workbook simply omits them. Whatever headings the client types are the headings used
     throughout the workbook, so 'Theme' can become 'Cluster' or anything else.
     """
-    wb=openpyxl.Workbook(); ws=wb.active; ws.title="Competency Framework"
+    wb=_new_book(); ws=wb.active; ws.title="Competency Framework"
     ws.sheet_view.showGridLines=False
     ws["A1"]="COMPETENCY FRAMEWORK — upload template"; ws["A1"].font=F_TITLE
     ws["A2"]=("One row per behaviour. Repeat the competency on each of its behaviour rows, or "
@@ -1378,7 +1379,6 @@ def build_template():
             cell=ws.cell(5+i,j+1); cell.value=v
             cell.fill=C_IN; cell.border=BD; cell.alignment=A_WRAP; cell.font=F_N
     for col,w in zip("ABCD",(24,28,16,64)): ws.column_dimensions[col].width=w
-    ws.freeze_panes="A5"
     return wb
 
 
