@@ -30,6 +30,8 @@ FEEDBACK_POINTS = [("tchart", "T Chart"), ("comments", "Assessor comments")]
 def read_headings(source):
     """The heading row of a client file: the first row with two or more filled cells (a lone
     title above it is skipped), or the first filled row if there is only one column."""
+    from generator import check_upload
+    check_upload(source)
     wb = openpyxl.load_workbook(source, read_only=True, data_only=True)
     first = None
     for row in wb.worksheets[0].iter_rows(max_row=20, max_col=200, values_only=True):

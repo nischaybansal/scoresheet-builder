@@ -8,12 +8,50 @@ selected tools, builds the multi-tab assessor scoresheet workbook:
 Returns an openpyxl Workbook.
 """
 import hashlib
+import zipfile
+from copy import copy
 from itertools import groupby
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
+
+def _remember_hash(cls):
+    """openpyxl re-hashes a style object, field by field, for every cell it is applied to,
+    and that was most of the build time. Styles here never change once made, so each one
+    keeps the hash it worked out first."""
+    slow=cls.__hash__
+    if getattr(slow,"_remembered",False): return
+    def quick(self):
+        h=self.__dict__.get("_hash")
+        if h is None: h=self.__dict__["_hash"]=slow(self)
+        return h
+    quick._remembered=True
+    cls.__hash__=quick
+for _cls in (Font,PatternFill,Alignment,Border,Side): _remember_hash(_cls)
+
+# ---- limits that keep one bad upload from slowing the app down for everyone ----
+MAX_UNZIPPED = 30_000_000      # bytes an uploaded workbook may expand to
+MAX_BLANK_RUN = 200            # empty rows in a row that mean the list has ended
+MAX_BEHAVIOURS = 400
+
+def check_upload(source):
+    """Refuse a workbook that would swallow the server's memory, before opening it."""
+    try:
+        with zipfile.ZipFile(source) as z:
+            size=sum(i.file_size for i in z.infolist())
+    except zipfile.BadZipFile:
+        raise ValueError("That file isn't a readable .xlsx workbook. Save it as .xlsx and try again.")
+    source.seek(0)
+    if size>MAX_UNZIPPED:
+        raise ValueError("That workbook is too large. Copy just the framework or headings into "
+                         "a new file and upload that.")
+
+def _check_size(framework):
+    if len(framework)>MAX_BEHAVIOURS:
+        raise ValueError(f"That framework has {len(framework)} behaviours. The limit is "
+                         f"{MAX_BEHAVIOURS}, so split it into separate builds.")
 
 # ---- constant SHL dimension libraries (captured from the sample workbook) ----
 OPQ_DIMS = ["Persuasive","Controlling","Outspoken","Independent Minded","Outgoing","Affiliative",
@@ -718,6 +756,7 @@ def _build_onlines_data(wb,sjt_variant=DEFAULT_SJT_VARIANT,selected_online=None,
     # row 2 holds the exact export header, row 3 the clean trait name — try both
     cp_data=f"'{CONSULT_SHEET}'!$A${CP_FIRST_DATA_ROW}:${CP_LAST_COL}${CP_FIRST_DATA_ROW+(OD_LAST_DATA_ROW-OD_FIRST_DATA_ROW)}"
     headers=ident+[ws.cell(3,c).value for c in range(len(ident)+1,col_idx)]
+    pulled=None
     for cidx,h in enumerate(headers,start=1):
         col=openpyxl.utils.get_column_letter(cidx)
         hcell=ws.cell(OD_HELPER_ROW,cidx)
@@ -757,7 +796,10 @@ def _build_onlines_data(wb,sjt_variant=DEFAULT_SJT_VARIANT,selected_online=None,
             _ix=f'INDEX({cp_data},{cp_r},{col}${OD_HELPER_ROW})'
             cell=ws.cell(r,cidx)
             cell.value=f'=IF({col}${OD_HELPER_ROW}="","",IFERROR(IF({_ix}="","",{_ix}),""))'
-            cell.fill=C_LOCK
+            if pulled is None:
+                cell.fill=C_LOCK; pulled=cell._style
+            else:
+                cell._style=copy(pulled)      # up to 34,000 cells: reuse, don't look up again
     ws.row_dimensions[OD_HELPER_ROW].hidden=True
     # Pinpoint the trouble columns on the header rows themselves, so a failure is visible
     # rather than showing up later as a mysteriously blank sten.
@@ -1350,6 +1392,8 @@ def parse_framework(source):
     Returns (framework, warnings, meta) where framework is [(competency, behaviour)] and meta
     carries {"theme_label","level_label","themes":{comp:theme},"levels":{(comp,beh):level}}.
     """
+    if hasattr(source, "seek"):
+        check_upload(source)
     wb = openpyxl.load_workbook(source, data_only=True)
     ws = wb["Competency Framework"] if "Competency Framework" in wb.sheetnames else wb.worksheets[0]
 
@@ -1380,9 +1424,14 @@ def parse_framework(source):
     framework, warnings = [], []
     themes, levels = {}, {}
     last_comp = last_theme = ""
+    blank_run = 0
     for r in range(header_row + 1, ws.max_row + 1):
         comp = norm(ws.cell(r, comp_c).value)
         beh = norm(ws.cell(r, beh_c).value)
+        # Excel can report a million rows because of one stray cell or some formatting
+        blank_run = 0 if (comp or beh) else blank_run + 1
+        if blank_run > MAX_BLANK_RUN:
+            break
         theme = norm(ws.cell(r, theme_c).value) if theme_c else ""
         level = norm(ws.cell(r, level_c).value) if level_c else ""
         if theme:
@@ -1409,6 +1458,7 @@ def parse_framework(source):
     meta = {"theme_label": theme_label or "Theme", "level_label": level_label or "Level",
             "themes": themes if any(themes.values()) else {},
             "levels": levels}
+    _check_size(framework)
     return framework, warnings, meta
 
 
@@ -1453,6 +1503,7 @@ def parse_framework_text(text):
     if not framework:
         raise ValueError("Couldn't read any behaviours. Use one behaviour per line as "
                          "'Competency, Behaviour' (comma or tab between the two).")
+    _check_size(framework)
     # typed frameworks carry no theme or level
     return framework, warnings, {"theme_label": "Theme", "level_label": "Level",
                                  "themes": {}, "levels": {}}

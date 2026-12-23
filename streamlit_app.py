@@ -9,6 +9,7 @@ Run locally:  streamlit run streamlit_app.py
 """
 import io
 import re
+import threading
 
 import streamlit as st
 
@@ -187,6 +188,57 @@ OFFLINE_TOOLS = [
 ]
 
 
+# --------------------------------------------------------------------------- staying responsive
+# Everyone shares one small server. Files are read once rather than on every click, identical
+# builds are reused, and builds take turns so a rush queues up instead of exhausting it.
+# Caches are small and short-lived, and live in memory only.
+QUEUE_WAIT = 150      # seconds a build waits for its turn before asking to try again
+
+
+class Busy(Exception):
+    pass
+
+
+@st.cache_resource
+def _build_turn():
+    return threading.Lock()
+
+
+@st.cache_data(show_spinner=False)
+def template_file():
+    buf = io.BytesIO()
+    g.build_template().save(buf)
+    return buf.getvalue()
+
+
+@st.cache_data(max_entries=20, ttl=1800, show_spinner=False)
+def read_framework(data):
+    return g.parse_framework(io.BytesIO(data))
+
+
+@st.cache_data(max_entries=20, ttl=1800, show_spinner=False)
+def read_headings(data):
+    return integ.read_headings(io.BytesIO(data))
+
+
+@st.cache_data(max_entries=10, ttl=1800, show_spinner=False)
+def build_files(sig, _build, _integration):
+    """sig describes every choice, so it alone decides whether an earlier build can be
+    reused. Returns (scoresheet bytes, number of tabs, integration bytes or None)."""
+    turn = _build_turn()
+    if not turn.acquire(timeout=QUEUE_WAIT):
+        raise Busy
+    try:
+        wb, layout = g.build_with_layout(**_build)
+        buf = io.BytesIO()
+        wb.save(buf)
+        extra = (integ.build_integration_workbook(layout, **_integration)
+                 if _integration else None)
+        return buf.getvalue(), len(wb.sheetnames), extra
+    finally:
+        turn.release()
+
+
 def _safe_name(name, fallback="DC_Scoresheet"):
     name = (name or "").strip()
     if not name:
@@ -216,11 +268,9 @@ _step("1", "Framework",
       "Competency and Behaviour are required. Theme and Level are optional, and you can "
       "rename those two columns to match the client's own terms.")
 
-_tbuf = io.BytesIO()
-g.build_template().save(_tbuf)
 st.download_button(
     "Download framework template",
-    data=_tbuf.getvalue(),
+    data=template_file(),
     file_name="Competency_Framework_Template.xlsx",
     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 )
@@ -244,8 +294,7 @@ elif mode == "Paste columns":
 framework, fw_warnings, fw_error, fw_meta = None, [], None, None
 try:
     if uploaded is not None:
-        uploaded.seek(0)
-        framework, fw_warnings, fw_meta = g.parse_framework(uploaded)
+        framework, fw_warnings, fw_meta = read_framework(uploaded.getvalue())
     elif pasted.strip():
         framework, fw_warnings, fw_meta = g.parse_framework_text(pasted)
     elif mode == "Example":
@@ -475,8 +524,7 @@ if want_integ:
                                key="integ_heads")
         if _hf is not None:
             try:
-                _hf.seek(0)
-                client_heads = integ.read_headings(_hf)
+                client_heads = read_headings(_hf.getvalue())
             except ValueError as e:
                 heads_error = str(e)
             except Exception:
@@ -537,14 +585,7 @@ if st.button("Build scoresheet", type="primary", disabled=bool(blockers)):
     st.session_state.pop("result", None)
     st.session_state.pop("integration", None)
     try:
-        wb, layout = g.build_with_layout(framework, selected, sjt_variant=sjt_variant,
-                              tool_comps=tool_comps, mq_mode=mq_mode,
-                              online_paste=online_paste, meta=fw_meta,
-                              show_summary=show_summary, verify_metric=verify_metric,
-                              tchart=want_tchart, comments=want_comments)
-        buf = io.BytesIO()
-        wb.save(buf)
-        integration = None
+        integration_args = None
         if want_integ:
             _set = [("Competencies", len(comps_list)), ("Behaviours", len(framework)),
                     ("Tools", ", ".join(selected))]
@@ -553,18 +594,27 @@ if st.button("Build scoresheet", type="primary", disabled=bool(blockers)):
             if chosen.get("Verify"):
                 _set.append(("Verify maps to", verify_metric))
             _set.append(("Feedback section", feedback_label))
-            integration = integ.build_integration_workbook(
-                layout, integ_points, _safe_name(dc_name, "").replace("_", " "),
-                client_heads, email_head, _set)
+            integration_args = dict(
+                points=integ_points, project=_safe_name(dc_name, "").replace("_", " "),
+                client_headings=client_heads, email_heading=email_head, settings=_set)
+        with st.spinner("Building your workbooks. If others are building too, yours is next in line."):
+            result, n_tabs, integration = build_files(cfg_sig, dict(
+                framework=framework, selected_tools=selected, sjt_variant=sjt_variant,
+                tool_comps=tool_comps, mq_mode=mq_mode, online_paste=online_paste, meta=fw_meta,
+                show_summary=show_summary, verify_metric=verify_metric, tchart=want_tchart,
+                comments=want_comments), integration_args)
         st.session_state.integration = integration
         st.session_state.integration_name = _safe_name(dc_name) + "_Integration.xlsm"
-        st.session_state.result = buf.getvalue()
+        st.session_state.result = result
         st.session_state.result_name = _safe_name(dc_name) + ".xlsx"
         st.session_state.result_sig = cfg_sig
         st.session_state.info = (f"{_n(len(comps_list), 'competency', 'competencies')}, "
                                  f"{_n(len(framework), 'behaviour')} and "
-                                 f"{_n(len(selected), 'tool')}, in {len(wb.sheetnames)} tabs.")
+                                 f"{_n(len(selected), 'tool')}, in {n_tabs} tabs.")
         st.session_state.warnings = fw_warnings
+    except Busy:
+        st.warning("A lot of workbooks are being built right now. Your choices are kept, so "
+                   "press Build scoresheet again in a minute.")
     except ValueError as e:
         st.error(str(e))
     except Exception:
